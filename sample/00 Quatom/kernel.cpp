@@ -22,10 +22,14 @@ CKernel::CKernel(void)
       m_Logger(m_Options.GetLogLevel(), &m_Timer),
       m_EMMC(&m_Interrupt, &m_Timer, &m_ActLED),
       m_USBHCI(&m_Interrupt, &m_Timer, TRUE),
+      m_Screen(0, 0), // <-- Voeg deze regel toe
       m_WLAN(FIRMWARE_PATH),
       m_Net(0, 0, 0, 0, DEFAULT_HOSTNAME, NetDeviceTypeWLAN),
       m_WPASupplicant(CONFIG_FILE),
       m_AtomRunner(&m_FrameBuffer, &m_Timer, &m_DeviceNameService, CMemorySystem::Get()),
+      m_nWifiStatus(0),
+      m_nWidth(0),
+      m_nHeight(0),
       m_bJumperPresent(FALSE)
 {
     s_pThis = this;
@@ -54,7 +58,14 @@ boolean CKernel::Initialize(void)
 
     // 2. Beeldscherm & EMMC Storage
     if (bOK)
+    {
         bOK = m_FrameBuffer.Initialize();
+        if (bOK)
+        {
+            m_nWidth = m_FrameBuffer.GetWidth();
+            m_nHeight = m_FrameBuffer.GetHeight();
+        }
+    }
     if (bOK)
         bOK = m_EMMC.Initialize();
 

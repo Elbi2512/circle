@@ -25,7 +25,7 @@ void CMandelbrotCalculator::UpdateMousePosition(unsigned nMouseX, unsigned nMous
 
     if (m_b3DMode && m_pScreen)
     {
-        const float fbWidth  = (float)m_pScreen->GetWidth();
+        const float fbWidth = (float)m_pScreen->GetWidth();
         const float fbHeight = (float)m_pScreen->GetHeight();
 
         // Muis X stuurt de rotatiehoek rondom (Yaw)
@@ -78,8 +78,16 @@ CMandelbrotCalculator::~CMandelbrotCalculator(void)
     delete[] m_pGrid;
     delete[] m_pScreenPoints;
 
-    if (s_pZBuffer) { delete[] s_pZBuffer; s_pZBuffer = 0; }
-    if (s_pBackBuffer) { delete[] s_pBackBuffer; s_pBackBuffer = 0; }
+    if (s_pZBuffer)
+    {
+        delete[] s_pZBuffer;
+        s_pZBuffer = 0;
+    }
+    if (s_pBackBuffer)
+    {
+        delete[] s_pBackBuffer;
+        s_pBackBuffer = 0;
+    }
 }
 
 boolean CMandelbrotCalculator::Initialize(void)
@@ -91,7 +99,7 @@ boolean CMandelbrotCalculator::Initialize(void)
         s_nZBufferWidth = m_pScreen->GetWidth();
         s_nZBufferHeight = m_pScreen->GetHeight();
         s_pZBuffer = new u16[s_nZBufferWidth * s_nZBufferHeight];
-            s_pBackBuffer = new u32[s_nZBufferWidth * s_nZBufferHeight];
+        s_pBackBuffer = new u32[s_nZBufferWidth * s_nZBufferHeight];
     }
 
     return CMultiCoreSupport::Initialize();
@@ -139,8 +147,10 @@ void CMandelbrotCalculator::CalculateAll(float x1, float x2, float y1, float y2)
     }
 
     int iters = 128 + (zoomLevels * 32);
-    if (iters < 128)  iters = 128;
-    if (iters > 1024) iters = 1024;
+    if (iters < 128)
+        iters = 128;
+    if (iters > 1024)
+        iters = 1024;
     m_nMaxIterations = (unsigned)iters;
 
     m_nCurrentFrame++;
@@ -152,7 +162,8 @@ void CMandelbrotCalculator::CalculateAll(float x1, float x2, float y1, float y2)
 
 void CMandelbrotCalculator::ScrollY(int nLines)
 {
-    if (nLines == 0 || !m_pScreen) return;
+    if (nLines == 0 || !m_pScreen)
+        return;
 
     const unsigned nHeight = m_pScreen->GetHeight();
     const float fRangeY = m_fY2 - m_fY1;
@@ -164,13 +175,15 @@ void CMandelbrotCalculator::ScrollY(int nLines)
 
     if (newY1 < MANDELBROT_MIN_Y)
     {
-        if (m_fY1 <= MANDELBROT_MIN_Y) return;
+        if (m_fY1 <= MANDELBROT_MIN_Y)
+            return;
         newY1 = MANDELBROT_MIN_Y;
         newY2 = newY1 + fRangeY;
     }
     else if (newY2 > MANDELBROT_MAX_Y)
     {
-        if (m_fY2 >= MANDELBROT_MAX_Y) return;
+        if (m_fY2 >= MANDELBROT_MAX_Y)
+            return;
         newY2 = MANDELBROT_MAX_Y;
         newY1 = newY2 - fRangeY;
     }
@@ -180,7 +193,8 @@ void CMandelbrotCalculator::ScrollY(int nLines)
 
 void CMandelbrotCalculator::ScrollX(int nPixels)
 {
-    if (nPixels == 0 || !m_pScreen) return;
+    if (nPixels == 0 || !m_pScreen)
+        return;
 
     const unsigned nWidth = m_pScreen->GetWidth();
     const float fRangeX = m_fX2 - m_fX1;
@@ -192,13 +206,15 @@ void CMandelbrotCalculator::ScrollX(int nPixels)
 
     if (newX1 < MANDELBROT_MIN_X)
     {
-        if (m_fX1 <= MANDELBROT_MIN_X) return;
+        if (m_fX1 <= MANDELBROT_MIN_X)
+            return;
         newX1 = MANDELBROT_MIN_X;
         newX2 = newX1 + fRangeX;
     }
     else if (newX2 > MANDELBROT_MAX_X)
     {
-        if (m_fX2 >= MANDELBROT_MAX_X) return;
+        if (m_fX2 >= MANDELBROT_MAX_X)
+            return;
         newX2 = MANDELBROT_MAX_X;
         newX1 = newX2 - fRangeX;
     }
@@ -271,22 +287,27 @@ static void FillTriangleZ(int x0, int y0, float z0,
                           u32 color, u32 *pBackBuf, unsigned nBytesPerPixel,
                           int fbWidth, int fbHeight)
 {
+    // Sorteer hoekpunten op Y-coördinaat (y0 <= y1 <= y2)
     if (y0 > y1) { int tx = x0; x0 = x1; x1 = tx; int ty = y0; y0 = y1; y1 = ty; float tz = z0; z0 = z1; z1 = tz; }
     if (y1 > y2) { int tx = x1; x1 = x2; x2 = tx; int ty = y1; y1 = y2; y2 = ty; float tz = z1; z1 = z2; z2 = tz; }
     if (y0 > y1) { int tx = x0; x0 = x1; x1 = tx; int ty = y0; y0 = y1; y1 = ty; float tz = z0; z0 = z1; z1 = tz; }
 
-    if (y2 < 0 || y0 >= fbHeight) return;
+    if (y2 < 0 || y0 >= fbHeight)
+        return;
 
     int total_height = y2 - y0;
-    if (total_height == 0) return;
+    if (total_height == 0)
+        return;
 
     for (int y = y0; y <= y2; y++)
     {
-        if (y < 0 || y >= fbHeight) continue;
+        if (y < 0 || y >= fbHeight)
+            continue;
 
         boolean second_half = (y > y1) || (y1 == y0);
         int segment_height = second_half ? (y2 - y1) : (y1 - y0);
-        if (segment_height == 0) continue;
+        if (segment_height == 0)
+            continue;
 
         float alpha = (float)(y - y0) / (float)total_height;
         float beta  = (float)(y - (second_half ? y1 : y0)) / (float)segment_height;
@@ -299,23 +320,38 @@ static void FillTriangleZ(int x0, int y0, float z0,
         float bz = second_half ? (z1 + (z2 - z1) * beta)
                                : (z0 + (z1 - z0) * beta);
 
-        if (ax > bx) { int t = ax; ax = bx; bx = t; float tz = az; az = bz; bz = tz; }
+        if (ax > bx)
+        {
+            int t = ax; ax = bx; bx = t;
+            float tz = az; az = bz; bz = tz;
+        }
 
-        if (ax < 0) ax = 0;
-        if (bx >= fbWidth) bx = fbWidth - 1;
+        int origAx = ax;
+        if (ax < 0)
+            ax = 0;
+        if (bx >= fbWidth)
+            bx = fbWidth - 1;
 
         if (ax <= bx)
         {
             u32 *pLine = pBackBuf + (y * fbWidth);
             u16 *pZLine = s_pZBuffer + (y * fbWidth);
-            float span = (float)(bx - ax);
+            float span = (float)(bx - origAx);
             float dz = (span > 0.0f) ? ((bz - az) / span) : 0.0f;
-            float curZ = az;
+            
+            // Corrigeer Z als ax geclipt is aan de linkerrand
+            float curZ = az + (float)(ax - origAx) * dz;
 
             for (int x = ax; x <= bx; x++, curZ += dz)
             {
-                u16 depthVal = (u16)(curZ * 1000.0f + 30000.0f);
+                float scaledZ = curZ * 800.0f + 32768.0f;
+                if (scaledZ < 0.0f)
+                    scaledZ = 0.0f;
+                if (scaledZ > 65534.0f)
+                    scaledZ = 65534.0f;
+                u16 depthVal = (u16)scaledZ;
 
+                // Voer de dieptetest uit en teken de pixel
                 if (depthVal < pZLine[x])
                 {
                     pZLine[x] = depthVal;
@@ -325,7 +361,7 @@ static void FillTriangleZ(int x0, int y0, float z0,
         }
     }
 }
-
+/*
 float CMandelbrotCalculator::ComputeSmoothIteration(float cr, float ci)
 {
     float y2 = ci * ci;
@@ -348,6 +384,56 @@ float CMandelbrotCalculator::ComputeSmoothIteration(float cr, float ci)
     }
 
     return (float)iter;
+}
+*/
+
+float CMandelbrotCalculator::ComputeSmoothIteration(float cr, float ci)
+{
+    float y2 = ci * ci;
+    float xMinusQuarter = cr - 0.25f;
+    float q = xMinusQuarter * xMinusQuarter + y2;
+
+    // Snelle check voor hoofd-cardioid en periode-2 bulb
+    if (q * (q + xMinusQuarter) <= 0.25f * y2)
+        return (float)m_nMaxIterations;
+    if ((cr + 1.0f) * (cr + 1.0f) + y2 <= 0.0625f)
+        return (float)m_nMaxIterations;
+
+    float zr = 0.0f, zi = 0.0f;
+    unsigned iter = 0;
+    const unsigned maxI = m_nMaxIterations;
+
+    // Ontsnapcriterium verhoogd naar straal 16.0 (r^2 = 256.0f)
+    // Dit zorgt ervoor dat log(log(|z|)) ALTIJD ruim groter is dan 0 en nooit NaN oplevert!
+    while (zr * zr + zi * zi <= 256.0f && iter < maxI)
+    {
+        float zr2 = zr * zr - zi * zi + cr;
+        zi = 2.0f * zr * zi + ci;
+        zr = zr2;
+        iter++;
+    }
+
+    if (iter >= maxI)
+    {
+        return (float)maxI;
+    }
+
+    float mod2 = zr * zr + zi * zi;
+    if (mod2 < 1.0001f)
+        mod2 = 1.0001f;
+
+    // Continue fractie zonder risico op log van een negatief getal:
+    // Omdat mod2 >= 256.0, is logf(mod2) >= 5.54 -> log_zn / ln(2) >= 4.0 -> altijd veilig!
+    float log_zn = logf(mod2) * 0.5f;
+    float nu = logf(log_zn / 0.69314718f) / 0.69314718f;
+    float smoothIter = (float)iter + 1.0f - nu;
+
+    if (smoothIter < 0.0f)
+        smoothIter = 0.0f;
+    if (smoothIter > (float)maxI)
+        smoothIter = (float)maxI;
+
+    return smoothIter;
 }
 
 void CMandelbrotCalculator::CalculateGrid3D(unsigned nCore)
@@ -375,8 +461,8 @@ void CMandelbrotCalculator::StepCore0(void)
         {
             const float spanX = m_fX2 - m_fX1;
             const float spanY = m_fY2 - m_fY1;
-            const float midX  = (m_fX1 + m_fX2) * 0.5f;
-            const float midY  = (m_fY1 + m_fY2) * 0.5f;
+            const float midX = (m_fX1 + m_fX2) * 0.5f;
+            const float midY = (m_fY1 + m_fY2) * 0.5f;
 
             const float dx = spanX / (float)(GRID_W - 1);
             const float dy = spanY / (float)(GRID_H - 1);
@@ -387,6 +473,7 @@ void CMandelbrotCalculator::StepCore0(void)
 
                 for (unsigned gx = 0; gx < GRID_W; ++gx)
                 {
+                    // cr wordt hier gedeclareerd binnen de gx-loop:
                     float cr = m_fX1 + (float)gx * dx;
                     float iter = ComputeSmoothIteration(cr, ci);
 
@@ -395,15 +482,24 @@ void CMandelbrotCalculator::StepCore0(void)
                     m_pGrid[idx].x = (cr - midX) * (2.4f / spanX);
                     m_pGrid[idx].y = (ci - midY) * (2.4f / spanY);
 
-                    // Zwarte gat (binnen set) = diepte 0, buitenranden vormen het reliëf
                     if (iter >= (float)m_nMaxIterations)
                     {
-                        m_pGrid[idx].z = 0.0f;
+                        // Maak van de set een massief vlak op maximale hoogte
+                        // Dit elimineert de kliffen/spikes volledig.
+                        m_pGrid[idx].z = 0.85f; 
                     }
                     else
                     {
-                        float depthFactor = (float)m_nMaxIterations / (iter + 5.0f);
-                        m_pGrid[idx].z = logf(1.0f + depthFactor) * 0.35f;
+                        float norm = iter / (float)m_nMaxIterations;
+                        if (norm < 0.0f) norm = 0.0f;
+                        if (norm > 1.0f) norm = 1.0f;
+
+                        // t^0.42 voor een holle, steile helling naar de top
+                        float height = powf(norm, 0.42f);
+                        
+                        // Zorg dat deze vermenigvuldigingsfactor EXACT gelijk is 
+                        // aan de vaste waarde hierboven (0.85f).
+                        m_pGrid[idx].z = height * 0.85f;
                     }
                 }
             }
@@ -481,21 +577,83 @@ void CMandelbrotCalculator::Run(unsigned nCore)
         DataSyncBarrier();
     }
 }
+/*
+static inline u32 SmoothIterationToColor(float iter, float maxIter, unsigned nBytesPerPixel)
+{
+    if (iter >= maxIter)
+    {
+        // Pikzwart voor de binnenkant van de set
+        return (nBytesPerPixel == 4) ? 0xFF000000u : 0u;
+    }
+
+    // Continue cyclus door een rijk palet (goud -> cyaan -> paars -> oranje)
+    float t = iter * 0.05f;
+
+    float r = 0.5f + 0.5f * cosf(6.28318f * (t + 0.00f));
+    float g = 0.5f + 0.5f * cosf(6.28318f * (t + 0.33f));
+    float b = 0.5f + 0.5f * cosf(6.28318f * (t + 0.67f));
+
+    u8 red = (u8)(r * 255.0f);
+    u8 green = (u8)(g * 255.0f);
+    u8 blue = (u8)(b * 255.0f);
+
+    if (nBytesPerPixel == 4)
+    {
+        return (0xFFu << 24) | ((u32)red << 16) | ((u32)green << 8) | blue;
+    }
+    else
+    {
+        return (u32)(((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3));
+    }
+}
+*/
+
+static inline u32 SmoothIterationToColor(float iter, float maxIter, unsigned nBytesPerPixel)
+{
+    if (iter >= maxIter)
+    {
+        return (nBytesPerPixel == 4) ? 0xFF000000u : 0u; 
+    }
+
+    // Door iter direct te vermenigvuldigen (zonder wortel) krijg je 
+    // een veel bredere spreiding van kleuren over de vlaktes.
+    // Verhoog of verlaag 0.04f om de kleuren sneller/langzamer te laten herhalen.
+    float t = iter * 0.04f;
+
+    // Rijk, meerkleurig palet met vloeiende overgangen (Inigo Quilez methode)
+    float r = 0.5f + 0.5f * cosf(6.283185f * (t + 0.00f));
+    float g = 0.5f + 0.5f * cosf(6.283185f * (t + 0.10f));
+    float b = 0.5f + 0.5f * cosf(6.283185f * (t + 0.20f));
+
+    u8 red   = (u8)(r * 255.0f);
+    u8 green = (u8)(g * 255.0f);
+    u8 blue  = (u8)(b * 255.0f);
+
+    if (nBytesPerPixel == 4)
+    {
+        return (0xFFu << 24) | ((u32)red << 16) | ((u32)green << 8) | blue;
+    }
+    else
+    {
+        return (u32)(((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3));
+    }
+}
 
 // -----------------------------------------------------------------------------
-// 3D Renderer met Z-Buffer en Flicker-vrije Backbuffer blitting
+// 3D Renderer met Z-Buffer en Flicker-vrije Backbuffer blitting (Horizontaal Gespiegeld)
 // -----------------------------------------------------------------------------
 void CMandelbrotCalculator::RenderPerspective3D(void)
 {
-    if (!m_pFrameBuffer || !m_pScreen || !s_pZBuffer || !s_pBackBuffer) return;
+    if (!m_pFrameBuffer || !m_pScreen || !s_pZBuffer || !s_pBackBuffer)
+        return;
 
     u8 *pRaw = (u8 *)(uintptr_t)m_pFrameBuffer->GetBuffer();
-    const unsigned fbWidth        = m_pScreen->GetWidth();
-    const unsigned fbHeight       = m_pScreen->GetHeight();
-    const unsigned nPitchBytes    = m_pFrameBuffer->GetPitch();
+    const unsigned fbWidth = m_pScreen->GetWidth();
+    const unsigned fbHeight = m_pScreen->GetHeight();
+    const unsigned nPitchBytes = m_pFrameBuffer->GetPitch();
     const unsigned nBytesPerPixel = m_pFrameBuffer->GetDepth() / 8;
 
-    // 1. Backbuffer en Z-buffer legen in het RAM (geen schermknippering!)
+    // 1. Backbuffer en Z-buffer legen in het RAM
     memset(s_pBackBuffer, 0, fbWidth * fbHeight * sizeof(u32));
     memset(s_pZBuffer, 0xFF, fbWidth * fbHeight * sizeof(u16));
 
@@ -522,7 +680,8 @@ void CMandelbrotCalculator::RenderPerspective3D(void)
         float ry = wx * sinY + wy * cosY;
         float rz = wz;
 
-        float sx = centerX + rx * scaleX;
+        // HORIZONTALE SPIEGELING: Minteken in plaats van plusteken
+        float sx = centerX - rx * scaleX;
         float sy = centerY + (ry * sinP * scaleY) - (rz * cosP * scaleZ);
 
         float depth = ry * cosP + rz * sinP;
@@ -546,9 +705,9 @@ void CMandelbrotCalculator::RenderPerspective3D(void)
         for (int gx = 0; gx < (int)GRID_W - 1; ++gx)
         {
             float cr = m_fX1 + (float)gx * dx;
-            unsigned iter = (unsigned)ComputeSmoothIteration(cr, ci);
+            float iter = ComputeSmoothIteration(cr, ci);
 
-            u32 color = IterationToColor(iter, m_nMaxIterations, nBytesPerPixel);
+            u32 color = SmoothIterationToColor(iter, (float)m_nMaxIterations, nBytesPerPixel);
 
             int idxTL = gy * GRID_W + gx;
             int idxTR = gy * GRID_W + (gx + 1);
@@ -565,19 +724,20 @@ void CMandelbrotCalculator::RenderPerspective3D(void)
             float zBL = m_pGrid[idxBL].y;
             float zBR = m_pGrid[idxBR].y;
 
-            FillTriangleZ(pTL.x, pTL.y, zTL,
-                          pTR.x, pTR.y, zTR,
+            // Winding order gecorrigeerd voor gespiegelde driehoeken
+            FillTriangleZ(pTR.x, pTR.y, zTR,
+                          pTL.x, pTL.y, zTL,
                           pBL.x, pBL.y, zBL,
                           color, s_pBackBuffer, nBytesPerPixel, fbWidth, fbHeight);
 
             FillTriangleZ(pTR.x, pTR.y, zTR,
-                          pBR.x, pBR.y, zBR,
                           pBL.x, pBL.y, zBL,
+                          pBR.x, pBR.y, zBR,
                           color, s_pBackBuffer, nBytesPerPixel, fbWidth, fbHeight);
         }
     }
 
-    // 4. Blit de volledige backbuffer in één vloeiende beweging naar de actieve framebuffer
+    // 4. Blit de volledige backbuffer naar de actieve framebuffer
     for (unsigned y = 0; y < fbHeight; y++)
     {
         u8 *pDst = pRaw + y * nPitchBytes;
@@ -596,7 +756,6 @@ void CMandelbrotCalculator::RenderPerspective3D(void)
 
     CleanDataCache();
 }
-
 // -----------------------------------------------------------------------------
 // 2D Mandelbrot functies
 // -----------------------------------------------------------------------------
@@ -606,8 +765,10 @@ static inline unsigned ComputeMandelPixel(float x0, float y0, unsigned maxIter)
     float xMinusQuarter = x0 - 0.25f;
     float q = xMinusQuarter * xMinusQuarter + y2;
 
-    if (q * (q + xMinusQuarter) <= 0.25f * y2) return maxIter;
-    if ((x0 + 1.0f) * (x0 + 1.0f) + y2 <= 0.0625f) return maxIter;
+    if (q * (q + xMinusQuarter) <= 0.25f * y2)
+        return maxIter;
+    if ((x0 + 1.0f) * (x0 + 1.0f) + y2 <= 0.0625f)
+        return maxIter;
 
     float x = 0.0f, y = 0.0f;
     float xSaved = 0.0f, ySaved = 0.0f;
@@ -623,7 +784,8 @@ static inline unsigned ComputeMandelPixel(float x0, float y0, unsigned maxIter)
         x = xtmp;
         nIteration++;
 
-        if (x == xSaved && y == ySaved) return maxIter;
+        if (x == xSaved && y == ySaved)
+            return maxIter;
 
         nStepsToNextCheck--;
         if (nStepsToNextCheck == 0)
@@ -643,7 +805,8 @@ void CMandelbrotCalculator::CalculateQuad(float x1, float x2, float yTop, float 
                                           unsigned nPosY0, unsigned nHeight)
 {
     u8 *pRawBuffer = (u8 *)(uintptr_t)m_pFrameBuffer->GetBuffer();
-    if (!pRawBuffer) return;
+    if (!pRawBuffer)
+        return;
 
     const unsigned maxIter = m_nMaxIterations;
     const unsigned nPitchBytes = m_pFrameBuffer->GetPitch();
@@ -728,12 +891,14 @@ void CMandelbrotCalculator::CalculateQuad(float x1, float x2, float yTop, float 
                     if (nBytesPerPixel == 4)
                     {
                         u32 *pPix = (u32 *)(pLine + (nPosX0 + bx) * 4);
-                        for (unsigned rx = 0; rx < blockW; rx++) pPix[rx] = color;
+                        for (unsigned rx = 0; rx < blockW; rx++)
+                            pPix[rx] = color;
                     }
                     else
                     {
                         u16 *pPix = (u16 *)(pLine + (nPosX0 + bx) * 2);
-                        for (unsigned rx = 0; rx < blockW; rx++) pPix[rx] = (u16)color;
+                        for (unsigned rx = 0; rx < blockW; rx++)
+                            pPix[rx] = (u16)color;
                     }
                     CleanDataCacheRange((uintptr_t)(pLine + (nPosX0 + bx) * nBytesPerPixel), blockW * nBytesPerPixel);
                 }

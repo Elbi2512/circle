@@ -90,11 +90,16 @@ public:
         m_bVRAMChanged = true;
         memset(m_LastTextVRAM, 0xFF, sizeof(m_LastTextVRAM));
     }
+    uint8_t GetRowCss(unsigned row) const 
+    { 
+        return (row < 16) ? m_aRowCss[row] : m_nCss; 
+    }
 
     // Turbo Modus (F11)
     void ToggleTurbo(void)            { m_bTurbo = !m_bTurbo; }
     bool IsTurbo(void) const          { return m_bTurbo; }
     void SetTurbo(bool bTurbo)        { m_bTurbo = bTurbo; }
+    uint8_t GetCss(void) const { return m_nCss; }
 
     // Pointers & Componenten
     unsigned GetCoreID() const        { return m_nCoreId; }
@@ -181,6 +186,7 @@ private:
     uint8_t m_RR_jumpers{0};
     uint8_t m_ramrom_enable{1};
     uint8_t m_main_ramflag{5};
+    uint8_t m_aRowCss[16];   // CSS-status per tekstregel (0..15)
 
     // Video & Display status
     u8       m_nGfxMode{0};

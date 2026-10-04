@@ -76,75 +76,72 @@ boolean CKernel::Initialize(void)
 
 TShutdownMode CKernel::Run(void)
 {
-    m_Logger.Write(FromKernel, LogNotice, "Compile time: " __DATE__ " " __TIME__);
-    m_Logger.Write(FromKernel, LogNotice, "Starting Mandelbrot on 4 cores...");
+	m_Logger.Write(FromKernel, LogNotice, "Compile time: " __DATE__ " " __TIME__);
+	m_Logger.Write(FromKernel, LogNotice, "Starting Mandelbrot on 4 cores...");
 
-    m_Mandelbrot.CalculateAll(MANDELBROT_MIN_X, MANDELBROT_MAX_X, MANDELBROT_MIN_Y, MANDELBROT_MAX_Y);
-    m_Mandelbrot.StepCore0();
+	m_Mandelbrot.CalculateAll(MANDELBROT_MIN_X, MANDELBROT_MAX_X, MANDELBROT_MIN_Y, MANDELBROT_MAX_Y);
+	m_Mandelbrot.StepCore0();
 
-    for (unsigned nCount = 0; m_ShutdownMode == ShutdownNone; nCount++)
-    {
-        m_Mandelbrot.StepCore0();
+	for (unsigned nCount = 0; m_ShutdownMode == ShutdownNone; nCount++)
+	{
+		m_Mandelbrot.StepCore0();
 
-        boolean bUpdated = m_USBHCI.UpdatePlugAndPlay();
+		boolean bUpdated = m_USBHCI.UpdatePlugAndPlay();
 
-        if (bUpdated && m_pMouse == 0)
-        {
-            m_pMouse = (CMouseDevice *)m_DeviceNameService.GetDevice("mouse1", FALSE);
-            if (m_pMouse != 0)
-            {
-                m_pMouse->RegisterRemovedHandler(MouseRemovedHandler);
+		if (bUpdated && m_pMouse == 0)
+		{
+			m_pMouse = (CMouseDevice *)m_DeviceNameService.GetDevice("mouse1", FALSE);
+			if (m_pMouse != 0)
+			{
+				m_pMouse->RegisterRemovedHandler(MouseRemovedHandler);
 
-                m_Logger.Write(FromKernel, LogNotice, "USB mouse has %d buttons", m_pMouse->GetButtonCount());
-                m_Logger.Write(FromKernel, LogNotice, "USB mouse has %s wheel", m_pMouse->HasWheel() ? "a" : "no");
+				m_Logger.Write(FromKernel, LogNotice, "USB mouse has %d buttons", m_pMouse->GetButtonCount());
+				m_Logger.Write(FromKernel, LogNotice, "USB mouse has %s wheel", m_pMouse->HasWheel() ? "a" : "no");
 
-                // 1. Koppel de event handler vóór Setup zodat geen enkel pakket gemist wordt
-                m_pMouse->RegisterEventHandler(MouseEventStub);
+				m_pMouse->RegisterEventHandler(MouseEventStub);
 
-                if (!m_pMouse->Setup(m_Screen.GetFrameBuffer()))
-                {
-                    m_Logger.Write(FromKernel, LogPanic, "Cannot setup mouse");
-                }
+				if (!m_pMouse->Setup(m_Screen.GetFrameBuffer()))
+				{
+					m_Logger.Write(FromKernel, LogPanic, "Cannot setup mouse");
+				}
 
-                m_nPosX = m_Screen.GetWidth() / 2;
-                m_nPosY = m_Screen.GetHeight() / 2;
+				m_nPosX = m_Screen.GetWidth() / 2;
+				m_nPosY = m_Screen.GetHeight() / 2;
 
-                // 2. Directe initiële positie instellen, tonen en synchroon forceren
-                m_pMouse->SetCursor(m_nPosX, m_nPosY);
-                m_pMouse->ShowCursor(TRUE);
-                m_pMouse->UpdateCursor();
-            }
-        }
+				m_pMouse->SetCursor(m_nPosX, m_nPosY);
+				m_pMouse->ShowCursor(TRUE);
+				m_pMouse->UpdateCursor();
+			}
+		}
 
-        if (m_pMouse != 0)
-        {
-            m_pMouse->UpdateCursor();
-        }
+		if (m_pMouse != 0)
+		{
+			m_pMouse->UpdateCursor();
+		}
 
-        if (m_nPendingScrollY != 0)
-        {
-            int nLines = m_nPendingScrollY;
-            m_nPendingScrollY = 0;
-            m_Mandelbrot.ScrollY(nLines);
-        }
+		if (m_nPendingScrollY != 0)
+		{
+			int nLines = m_nPendingScrollY;
+			m_nPendingScrollY = 0;
+			m_Mandelbrot.ScrollY(nLines);
+		}
 
-        if (m_nPendingScrollX != 0)
-        {
-            int nPixels = m_nPendingScrollX;
-            m_nPendingScrollX = 0;
-            m_Mandelbrot.ScrollX(nPixels);
-        }
+		if (m_nPendingScrollX != 0)
+		{
+			int nPixels = m_nPendingScrollX;
+			m_nPendingScrollX = 0;
+			m_Mandelbrot.ScrollX(nPixels);
+		}
 
-        m_Screen.Rotor(0, nCount);
-    }
+		m_Screen.Rotor(0, nCount);
+	}
 
-    return m_ShutdownMode;
+	return m_ShutdownMode;
 }
 
 void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned nPosX, unsigned nPosY, int nWheelMove)
 {
-	// Als nPosX door Circle al op schermresolutie wordt geleverd, haal de nPosX /= 2 weg!
-	// nPosX /= 2 was de veroorzaker van de scheve X-as sprong.
+	// Update the mouse position and inform the Mandelbrot renderer of the new position
 	m_nPosX = nPosX;
 	m_nPosY = nPosY;
 	m_Mandelbrot.UpdateMousePosition(nPosX, nPosY);
@@ -184,7 +181,7 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 	case MouseEventMouseDown:
 		if (nButtons & MOUSE_BUTTON_RIGHT)
 		{
-			// Rechtermuisknop: Schakel 3D landschap aan / uit!
+			// Rechtermuisknop: eventuele selectie wissen en 3D toggle
 			if (m_bSelecting)
 			{
 				if (m_nLastRectX0 != -1)
@@ -199,22 +196,23 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 		}
 		else if (nButtons & MOUSE_BUTTON_LEFT)
 		{
-			// Alleen selecteren in normale 2D modus
 			if (!m_Mandelbrot.Is3DMode())
 			{
+				// Linkermuisknop: leg startpositie vast
 				m_nAnchorX = nPosX;
 				m_nAnchorY = nPosY;
 				m_bSelecting = TRUE;
 
-				m_nLastRectX0 = m_nAnchorX;
-				m_nLastRectY0 = m_nAnchorY;
-				m_nLastRectX1 = nPosX;
-				m_nLastRectY1 = nPosY;
-				DrawXORRect(m_nLastRectX0, m_nLastRectY0, m_nLastRectX1, m_nLastRectY1);
+				// Nog niet tekenen, pas zodra de muis beweegt
+				m_nLastRectX0 = -1;
+				m_nLastRectY0 = -1;
+				m_nLastRectX1 = -1;
+				m_nLastRectY1 = -1;
 			}
 		}
 		else if (nButtons & MOUSE_BUTTON_MIDDLE)
 		{
+			// Middelste knop: reset naar startbeeld
 			m_nPendingScrollX = 0;
 			m_nPendingScrollY = 0;
 			m_Mandelbrot.CalculateAll(MANDELBROT_MIN_X, MANDELBROT_MAX_X, MANDELBROT_MIN_Y, MANDELBROT_MAX_Y);
@@ -224,15 +222,19 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 	case MouseEventMouseMove:
 		if (m_bSelecting)
 		{
+			// Oude kader wissen
 			if (m_nLastRectX0 != -1)
 			{
 				DrawXORRect(m_nLastRectX0, m_nLastRectY0, m_nLastRectX1, m_nLastRectY1);
 			}
 
+			// Nieuwe kadercoördinaten bepalen vanaf ankerpunt
 			m_nLastRectX0 = m_nAnchorX;
 			m_nLastRectY0 = m_nAnchorY;
 			m_nLastRectX1 = nPosX;
 			m_nLastRectY1 = nPosY;
+
+			// Nieuwe kader tekenen
 			DrawXORRect(m_nLastRectX0, m_nLastRectY0, m_nLastRectX1, m_nLastRectY1);
 		}
 		break;
@@ -240,6 +242,7 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 	case MouseEventMouseUp:
 		if (m_bSelecting)
 		{
+			// Verwijder het laatste getekende kader
 			if (m_nLastRectX0 != -1)
 			{
 				DrawXORRect(m_nLastRectX0, m_nLastRectY0, m_nLastRectX1, m_nLastRectY1);
@@ -256,9 +259,6 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 			float curMinY = m_Mandelbrot.GetMinY();
 			float curMaxY = m_Mandelbrot.GetMaxY();
 
-			const float fComplexPerPixelX = (curMaxX - curMinX) / nScreenWidth;
-			const float fComplexPerPixelY = (curMaxY - curMinY) / nScreenHeight;
-
 			int diffX = (int)nPosX - (int)m_nAnchorX;
 			int diffY = (int)nPosY - (int)m_nAnchorY;
 			if (diffX < 0)
@@ -266,19 +266,14 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 			if (diffY < 0)
 				diffY = -diffY;
 
-			float newMinX, newMaxX, newMinY, newMaxY;
-
-			// Offsetinstellingen: 0 = exact op de muis/kruising centreren
-			// Als je een specifieke offset wilt, pas deze dan hier aan
-			const int CLICK_OFFSET_X = 0;
-			const int CLICK_OFFSET_Y = 0;
-
-			const int BOX_OFFSET_X = 0;
-			const int BOX_OFFSET_Y = 0;
+			float newMinX = curMinX;
+			float newMaxX = curMaxX;
+			float newMinY = curMinY;
+			float newMaxY = curMaxY;
 
 			if (diffX >= 4 && diffY >= 4)
 			{
-				// Situatie A: Box zoom
+				// Box-selectie zoom
 				float compStartY = curMaxY - ((float)m_nAnchorY / nScreenHeight) * (curMaxY - curMinY);
 				float compEndY = curMaxY - ((float)nPosY / nScreenHeight) * (curMaxY - curMinY);
 
@@ -290,15 +285,9 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 				float compStartX = curMinX + ((float)m_nAnchorX / nScreenWidth) * (curMaxX - curMinX);
 				float compEndX = curMinX + ((float)nPosX / nScreenWidth) * (curMaxX - curMinX);
 
-				// 1. Exacte kruising / middelpunt van de box
 				float midX = (compStartX + compEndX) * 0.5f;
 				float midY = (selMinY + selMaxY) * 0.5f;
 
-				// 2. Optionele offsets toepassen
-				midX += (float)BOX_OFFSET_X * fComplexPerPixelX;
-				midY -= (float)BOX_OFFSET_Y * fComplexPerPixelY;
-
-				// 3. Bouw het nieuwe venster gecentreerd op het kruispunt
 				newMinX = midX - (newSpanX * 0.5f);
 				newMaxX = midX + (newSpanX * 0.5f);
 				newMinY = midY - (newSpanY * 0.5f);
@@ -306,21 +295,9 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 			}
 			else
 			{
-				// Situatie B: Enkele klik -> 2x zoom gecentreerd op het klikpunt
-				int targetScreenX = (int)nPosX + CLICK_OFFSET_X;
-				int targetScreenY = (int)nPosY + CLICK_OFFSET_Y;
-
-				if (targetScreenX < 0)
-					targetScreenX = 0;
-				if (targetScreenX >= (int)m_Screen.GetWidth())
-					targetScreenX = (int)m_Screen.GetWidth() - 1;
-				if (targetScreenY < 0)
-					targetScreenY = 0;
-				if (targetScreenY >= (int)m_Screen.GetHeight())
-					targetScreenY = (int)m_Screen.GetHeight() - 1;
-
-				float clickComplexX = curMinX + ((float)targetScreenX / nScreenWidth) * (curMaxX - curMinX);
-				float clickComplexY = curMaxY - ((float)targetScreenY / nScreenHeight) * (curMaxY - curMinY);
+				// Enkele klik: 2x inzoomen gecentreerd op de cursor
+				float clickComplexX = curMinX + ((float)nPosX / nScreenWidth) * (curMaxX - curMinX);
+				float clickComplexY = curMaxY - ((float)nPosY / nScreenHeight) * (curMaxY - curMinY);
 
 				float newSpanY = (curMaxY - curMinY) * 0.5f;
 				float newSpanX = newSpanY * fAspectRatio;
@@ -331,7 +308,7 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 				newMaxY = clickComplexY + (newSpanY * 0.5f);
 			}
 
-			// Clamping & Bounds Protection
+			// Binnen de grenzen houden (clamping)
 			float spanX = newMaxX - newMinX;
 			float spanY = newMaxY - newMinY;
 
@@ -362,6 +339,7 @@ void CKernel::MouseEventHandler(TMouseEvent Event, unsigned nButtons, unsigned n
 				newMinY = newMaxY - spanY;
 			}
 
+			// Start herberekening op de 4 cores
 			m_Mandelbrot.CalculateAll(newMinX, newMaxX, newMinY, newMaxY);
 		}
 		break;
@@ -419,6 +397,61 @@ void CKernel::DrawLine(int x0, int y0, int x1, int y1, unsigned nColor)
 	}
 }
 
+void CKernel::DrawXORRect(int x0, int y0, int x1, int y1)
+{
+	CBcmFrameBuffer *pFB = m_Screen.GetFrameBuffer();
+	if (!pFB)
+		return;
+
+	u8 *pRaw = (u8 *)(uintptr_t)pFB->GetBuffer();
+	const unsigned nPitch = pFB->GetPitch();
+	const int fbWidth = (int)m_Screen.GetWidth();
+	const int fbHeight = (int)m_Screen.GetHeight();
+
+	// Converteer de logische scherm-X naar de framebuffer-X
+	x0 /= 2;
+	x1 /= 2;
+
+	int minX = (x0 < x1) ? x0 : x1;
+	int maxX = (x0 < x1) ? x1 : x0;
+	int minY = (y0 < y1) ? y0 : y1;
+	int maxY = (y0 < y1) ? y1 : y0;
+
+	if (minX < 0)
+		minX = 0;
+	if (maxX >= fbWidth)
+		maxX = fbWidth - 1;
+	if (minY < 0)
+		minY = 0;
+	if (maxY >= fbHeight)
+		maxY = fbHeight - 1;
+
+	const u32 xorMask = 0x00FFFFFF;
+
+	// Horizontale randen
+	u32 *pTopRow = (u32 *)(pRaw + (minY * nPitch));
+	u32 *pBottomRow = (u32 *)(pRaw + (maxY * nPitch));
+	for (int x = minX; x <= maxX; x++)
+	{
+		pTopRow[x] ^= xorMask;
+		if (minY != maxY)
+		{
+			pBottomRow[x] ^= xorMask;
+		}
+	}
+
+	// Verticale randen
+	for (int y = minY + 1; y < maxY; y++)
+	{
+		u32 *pRow = (u32 *)(pRaw + (y * nPitch));
+		pRow[minX] ^= xorMask;
+		if (minX != maxX)
+		{
+			pRow[maxX] ^= xorMask;
+		}
+	}
+}
+
 void CKernel::MouseRemovedHandler(CDevice *pDevice, void *pContext)
 {
 	assert(s_pThis != 0);
@@ -448,53 +481,5 @@ int main(void)
 	default:
 		halt();
 		return EXIT_HALT;
-	}
-}
-
-void CKernel::DrawXORRect(int x0, int y0, int x1, int y1)
-{
-	CBcmFrameBuffer *pFB = m_Screen.GetFrameBuffer();
-	if (!pFB)
-		return;
-	u8 *pRaw = (u8 *)(uintptr_t)pFB->GetBuffer();
-	const unsigned nPitch = pFB->GetPitch();
-	const int fbWidth = (int)m_Screen.GetWidth();
-	const int fbHeight = (int)m_Screen.GetHeight();
-
-	int minX = (x0 < x1) ? x0 : x1;
-	int maxX = (x0 < x1) ? x1 : x0;
-	int minY = (y0 < y1) ? y0 : y1;
-	int maxY = (y0 < y1) ? y1 : y0;
-
-	if (minX < 0)
-		minX = 0;
-	if (maxX >= fbWidth)
-		maxX = fbWidth - 1;
-	if (minY < 0)
-		minY = 0;
-	if (maxY >= fbHeight)
-		maxY = fbHeight - 1;
-
-	const u32 xorMask = 0x00FFFFFF;
-
-	u32 *pTopRow = (u32 *)(pRaw + (minY * nPitch));
-	u32 *pBottomRow = (u32 *)(pRaw + (maxY * nPitch));
-	for (int x = minX; x <= maxX; x++)
-	{
-		pTopRow[x] ^= xorMask;
-		if (minY != maxY)
-		{
-			pBottomRow[x] ^= xorMask;
-		}
-	}
-
-	for (int y = minY + 1; y < maxY; y++)
-	{
-		u32 *pRow = (u32 *)(pRaw + (y * nPitch));
-		pRow[minX] ^= xorMask;
-		if (minX != maxX)
-		{
-			pRow[maxX] ^= xorMask;
-		}
 	}
 }

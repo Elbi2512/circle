@@ -861,10 +861,17 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
     val = m_Pia.Read(addr);
     if (addr == 0xB002)
     {
+      // Bit 7 is Active-LOW: 0 tijdens VBLANK/Sync, 1 tijdens actief beeld
       if (IsFieldSyncActive())
-        val |= 0x80;
+        val &= ~0x80; // Maak bit 7 LAAG (0)
       else
-        val &= ~0x80;
+        val |= 0x80; // Maak bit 7 HOOG (1)
+
+      // Bit 3 (PB3 / CSS): Status uitlezen
+      if (m_nCss)
+        val |= 0x08;
+      else
+        val &= ~0x08;
     }
   }
   else if (i == 0xB400) // MMC op het gehele $B400-$B7FF blok
@@ -1102,17 +1109,53 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
   // Beta 00.9 -> Als er specifiek geschreven wordt naar Port A (#B000), update CSS (Color Set Select)
   // 7. PIA 8255 ($B000 - $B3FF)
   // 7. PIA 8255 ($B000 - $B3FF)
+  // 7. PIA 8255 ($B000 - $B3FF)
+  // 7. PIA 8255 ($B000 - $B3FF)
+  // 7. PIA 8255 ($B000 - $B3FF)
+  // 7. PIA 8255 ($B000 - $B3FF)
   if (i == 0xB000)
   {
-    uint8_t oldMode = m_nGfxMode;
+    uint8_t oldCss = m_nCss;
+
+    // Directe write naar Port C ($B002)
+    if ((addr & 0x03) == 0x02)
+    {
+      m_nCss = (val & 0x08) ? 1 : 0;
+    }
+    // Control Register ($B003): Bit Set/Reset modus (Bit 7 == 0)
+    else if ((addr & 0x03) == 0x03 && !(val & 0x80))
+    {
+      uint8_t bitNum = (val >> 1) & 0x07;
+      if (bitNum == 3) // Bit 3 van Port C (PC3 = CSS)
+      {
+        m_nCss = (val & 0x01) ? 1 : 0; // Bit 0: 1=Set, 0=Reset
+      }
+    }
 
     m_Pia.Write(addr, val);
     m_nGfxMode = m_Pia.GetGfxMode();
-    m_nCss = m_Pia.GetCss();
 
-    if (m_nGfxMode != oldMode)
+    // RASTER-SPLIT PER REGEL:
+    // RASTER-SPLIT PER REGEL:
+    if (m_nCss != oldCss)
     {
-      // CLogger::Get()->Write("Mode", LogNotice, "Mode Was: %d, wordt: %d ", oldMode, m_nGfxMode);
+   //   CLogger::Get()->Write("CSS_SPLIT", LogNotice,
+   //                         "Core %u: CSS switch %d -> %d op scanline %d (tekstrij %d)",
+   //                         m_nCoreId, oldCss, m_nCss, (int)m_lns, (int)(m_lns / 12));
+
+      int currentRow = (int)(m_lns / 12);
+      if (currentRow < 0)
+        currentRow = 0;
+
+      // Alleen de zichtbare rijen van dit actieve frame bijwerken:
+      if (currentRow < 16)
+      {
+        memset(&m_aRowCss[currentRow], m_nCss, 16 - currentRow);
+      }
+      // Boven lijn 192 doen we NIETS met m_aRowCss van dit frame!
+      // m_nCss staat nu op 1 en wordt aan het begin van het volgende frame
+      // vanzelf overgenomen als startwaarde voor rij 0.
+
       memset(m_LastTextVRAM, 0xFF, sizeof(m_LastTextVRAM));
       CAtomRunner::Get()->InvalidateQuadrantVRAM(m_nCoreId);
       m_bFullRedrawNeeded = true;
@@ -1235,10 +1278,11 @@ void CAtomEmulator::PollTime(int c)
   {
     m_Via.DecrementT2C(c);
   }
-  if (m_Via.GetT1C() < -1 || m_Via.GetT2C() < -1)
+  if (m_Via.GetT1C() < 0 || m_Via.GetT2C() < 0)
   {
     m_Via.UpdateTimers(c);
   }
+  m_interrupt = m_Via.IsInterruptPending() ? 1 : 0;
 }
 
 void CAtomEmulator::Update(void)
@@ -1279,48 +1323,17 @@ void CAtomEmulator::Update(void)
     return;
   }
 
-  if (m_bVRAMChanged || ++m_fskipcount >= 10 || m_bFullRedrawNeeded)
+if (m_bVRAMChanged || ++m_fskipcount >= 10 || m_bFullRedrawNeeded)
   {
     m_fskipcount = 0;
 
     if (m_nGfxMode == 0)
     {
-      // Tekst direct naar HDMI framebuffer schrijven (alleen windowed)
-      extern volatile bool g_bFullscreenMode;
-      if (!g_bFullscreenMode)
-      {
-        const uint8_t *pCurrentVRAM = &m_pRam[0x8000];
-
-        CBcmFrameBuffer *pFB = CAtomRunner::Get()->GetFrameBuffer();
-        if (pFB != nullptr && pFB->GetBuffer() != 0)
-        {
-          u32 *pBuffer = (u32 *)(uintptr_t)pFB->GetBuffer();
-          int pitchWords = (int)(pFB->GetPitch() / 4);
-
-          int baseX = (m_nCoreId & 1) ? 512 : 0;
-          int baseY = (m_nCoreId & 2) ? 384 : 0;
-
-          bool bIsActive = (m_nCoreId == CAtomRunner::m_nActiveCore);
-          u32 textBgColor = bIsActive ? 0xFF262626 : 0xFF000000;
-
-          for (int row = 0; row < 16; row++)
-          {
-            const uint8_t *pCurRow = &pCurrentVRAM[row * 32];
-            uint8_t *pLastRow = &m_LastTextVRAM[row * 32];
-
-            if (m_bFullRedrawNeeded || memcmp(pCurRow, pLastRow, 32) != 0)
-            {
-              memcpy(pLastRow, pCurRow, 32);
-
-              CAtomVideoDirect::RenderTextRowDirect(
-                  pBuffer, pitchWords, baseX, baseY + (row * 24),
-                  pCurRow, m_Video.GetFontData(), m_nCss, textBgColor);
-            }
-          }
-        }
-      }
+      // Tekstmodus: geef atom.cpp de vrije hand!
+      // Overschrijf NIET zelf de HDMI framebuffer.
       m_bFullRedrawNeeded = false;
-      m_bVRAMChanged = false;
+      // We laten m_bVRAMChanged op TRUE staan zodat atom.cpp gegarandeerd tekent:
+      m_bVRAMChanged = true;
     }
     else // grafische modus 1..15
     {
@@ -1329,16 +1342,16 @@ void CAtomEmulator::Update(void)
       {
       case 1:
         vdgMode = 1;
-        break; // 64x64, 4 kleuren
+        break;
       case 2:
         vdgMode = 7;
-        break; // 128x96, 2 kleuren
+        break;
       case 3:
         vdgMode = 13;
-        break; // 128x192, 4 kleuren
+        break;
       case 4:
         vdgMode = 15;
-        break; // 256x192, 2 kleuren (CLEAR 4)
+        break;
       default:
         vdgMode = m_nGfxMode;
         break;
@@ -1350,7 +1363,6 @@ void CAtomEmulator::Update(void)
       }
 
       m_bFullRedrawNeeded = false;
-      // m_bVRAMChanged NIET op true zetten, anders blijft de render-lus oneindig loopen.
     }
   }
 }
@@ -1493,6 +1505,9 @@ void CAtomEmulator::Exec6502(int linenum, int cpl)
   u32 startIns = m_ins;
 
   m_cycles += totalBudget;
+
+  // Rij 0 t/m 15 beginnen met de CSS-waarde die aan het begin van het frame geldt (m_nCss = 1)
+  memset(m_aRowCss, m_nCss, sizeof(m_aRowCss));
 
   PollSound();
 
@@ -3067,8 +3082,49 @@ void CAtomEmulator::Exec6502(int linenum, int cpl)
     // ------------------------------------------------------------
     // IRQ Check
     // ------------------------------------------------------------
+    /* if ((m_interrupt && !m_p.i && !m_skipint) || m_skipint == 2)
+    {
+      m_skipint = 0;
+      push(m_pc >> 8);
+      push(m_pc & 0xFF);
+      temp = 0x20;
+      if (m_p.c)
+        temp |= 1;
+      if (m_p.z)
+        temp |= 2;
+      if (m_p.i)
+        temp |= 4;
+      if (m_p.d)
+        temp |= 8;
+      if (m_p.v)
+        temp |= 0x40;
+      if (m_p.n)
+        temp |= 0x80;
+      push(temp);
+      m_pc = ReadMem(0xFFFE) | (ReadMem(0xFFFF) << 8);
+      m_p.i = 1;
+      PollTime(7);
+    } */
+    // ------------------------------------------------------------
+    // IRQ Check
+    // ------------------------------------------------------------
     if ((m_interrupt && !m_p.i && !m_skipint) || m_skipint == 2)
     {
+      // Debug: Detecteer IRQ halverwege het frame (bijv. binnen de zichtbare 192 scanlijnen)
+      // We filteren op scanlijnen > 10 en < 192 om VBLANK/start-van-frame interrupts te negeren
+    //  if (m_lns > 10 && m_lns < 192)
+    //  {
+    //    static u32 s_nLastLogFrame = 0;
+    //    // Beperk logging tot maximaal eens per 30 frames om flooding over serial te voorkomen
+    //    if (s_nFrameCounter - s_nLastLogFrame > 30)
+    //    {
+    //      s_nLastLogFrame = s_nFrameCounter;
+    //      CLogger::Get()->Write("VIA_IRQ", LogNotice,
+    //                            "Core %u: IRQ halverwege frame! Scanline: %d (Tekstrij: %d), PC: $%04X, IFR: $%02X",
+    //                            m_nCoreId, (int)m_lns, (int)(m_lns / 12), (unsigned)m_pc, (unsigned)m_Via.GetIFR());
+    //    }
+    //  }
+
       m_skipint = 0;
       push(m_pc >> 8);
       push(m_pc & 0xFF);

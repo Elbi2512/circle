@@ -295,6 +295,7 @@ void CPia8255::KeyUp(uint8_t scancode)
   }
 }
 
+/*
 void CPia8255::Write(uint16_t addr, uint8_t val)
 {
   switch (addr & 0x03)
@@ -315,6 +316,53 @@ void CPia8255::Write(uint16_t addr, uint8_t val)
 
   case 3: // $B003 - Control
     m_Control = val;
+    break;
+  }
+}
+*/
+void CPia8255::Write(uint16_t addr, uint8_t val)
+{
+  switch (addr & 0x03)
+  {
+  case 0: // $B000 - Port A
+    m_PortA = val;
+    m_nGfxMode = (val >> 4) & 0x0F;
+    break;
+
+  case 1: // $B001 - Port B
+    m_PortB = val;
+    break;
+
+  case 2: // $B002 - Port C
+    m_PortC = val;
+    // PC3 = CSS (Color Set Select)
+    m_nCss = (val & 0x08) ? 1 : 0; // (of 2 : 0, afhankelijk van hoe je videoroutine CSS telt)
+    break;
+
+  case 3: // $B003 - Control Register
+    m_Control = val;
+
+    // 8255 Bit Set/Reset modus (actief wanneer bit 7 == 0)
+    if ((val & 0x80) == 0)
+    {
+      uint8_t bitNum = (val >> 1) & 0x07; // Welke bit van Port C (0..7)
+      uint8_t bitVal = val & 0x01;        // 1 = Set, 0 = Reset
+
+      if (bitVal)
+      {
+        m_PortC |= (1 << bitNum);
+      }
+      else
+      {
+        m_PortC &= ~(1 << bitNum);
+      }
+
+      // Als PC3 (CSS) via Set/Reset gemanipuleerd wordt:
+      if (bitNum == 3)
+      {
+        m_nCss = bitVal ? 1 : 0;
+      }
+    }
     break;
   }
 }
@@ -352,15 +400,16 @@ uint8_t CPia8255::Read(uint16_t addr)
     return val;
   }
 
-  case 2: // $B002 - Port C (PC6 = REPT)
+  case 2: // $B002 - Port C (PC3 = CSS, PC6 = REPT)
   {
-    uint8_t val = m_PortC | 0xFF;
+    // Begin met de actuele waarde van m_PortC (zodat o.a. PC3 / CSS intact blijft)
+    uint8_t val = m_PortC;
 
-    // PC6 = REPT (Active LOW via R25) -> DIT IS DE REPEAT LIJN!
+    // PC6 = REPT (Active LOW via R25)
     if (m_bRept)
-      val &= ~0x40;
+      val &= ~0x40; // Toets ingedrukt -> bit 6 LAAG (0)
     else
-      val |= 0x40; // ALTIJD HOOG HOUDEN TENZIJ ALT INGEDRUKT IS!
+      val |= 0x40;  // Toets los -> bit 6 HOOG (1 via pull-up)
 
     return val;
   }

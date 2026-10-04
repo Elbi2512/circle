@@ -38,6 +38,8 @@ public:
 
     boolean Initialize(void);
     TShutdownMode Run(void);
+    unsigned GetDisplayWidth(void) const { return m_nWidth; }
+    unsigned GetDisplayHeight(void) const { return m_nHeight; }
 
     static CKernel *Get(void) { return s_pThis; }
     CFATFileSystem *GetFileSystem(void) { return &m_FileSystem; }
@@ -62,17 +64,19 @@ private:
     CEMMCDevice m_EMMC;
     CFATFileSystem m_FileSystem;
     CUSBHCIDevice m_USBHCI;
-
+    CScreenDevice m_Screen;
     CBcm4343Device m_WLAN;
     CNetSubSystem m_Net;
     CWPASupplicant m_WPASupplicant;
 
     CAtomRunner m_AtomRunner;
     // Member variabele voor de status
-    boolean m_bJumperPresent;
-    uint8_t m_nWifiStatus;
 
+    uint8_t m_nWifiStatus;
+    unsigned m_nWidth;
+    unsigned m_nHeight;
     static CKernel *s_pThis;
+    boolean m_bJumperPresent;
 };
 
 #endif

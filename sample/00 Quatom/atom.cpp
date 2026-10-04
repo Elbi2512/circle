@@ -13,9 +13,10 @@ volatile bool g_bFullscreenMode = false;
 static volatile unsigned g_FullscreenCore = 0;
 volatile bool g_bTrueFullscreen = false;
 static unsigned g_SkipCounter[4] = {0, 0, 0, 0};
-static const u64 FRAME_TIME_US = 20000;
+static const u64 FRAME_TIME_US = 16667;
 static const u64 MAX_CATCHUP_US = FRAME_TIME_US * 5;
 static volatile unsigned g_nCoreLoad[4] = {0, 0, 0, 0};
+
 struct TQuadrantMetrics
 {
   unsigned dstW;
@@ -31,10 +32,22 @@ CWelcomeAnimation g_WelcomeAnim;
 CAtomRunner *CAtomRunner::s_pThis = nullptr;
 volatile unsigned CAtomRunner::m_nActiveCore = 0;
 
-static const u32 Palette8[9] __attribute__((aligned(16))) = {
-    0xFF000000, 0xFF00FF00, 0xFFFFFF00, 0xFF0000FF,
-    0xFFFF0000, 0xFFFFFFFF, 0xFF00FFFF, 0xFFFF00FF,
-    0xFF202010};
+// Volledige MC6847 kleurentabel (ARGB):
+// 0: Zwart, 1: Groen, 2: Geel, 3: Blauw, 4: Rood (CSS = 0)
+// 5: Buff (geelwit), 6: Cyaan, 7: Magenta, 8: Oranje (CSS = 1)
+// 9: Donkergrijs / Inactieve achtergrond
+static const u32 Palette8[10] __attribute__((aligned(16))) = {
+    0xFF000000, // 0: Zwart
+    0xFF00FF00, // 1: Groen
+    0xFFFFFF00, // 2: Geel
+    0xFF0000FF, // 3: Blauw
+    0xFFFF0000, // 4: Rood
+    0xFFF0F0D0, // 5: Buff (warm gebroken wit)
+    0xFF00FFFF, // 6: Cyaan
+    0xFFFF00FF, // 7: Magenta
+    0xFFFF8000, // 8: Oranje
+    0xFF202010  // 9: Donkergrijs / achtergrond
+};
 
 static u8 s_LastVRAM[4][256 * 192];
 static bool s_InitializedVRAM[4] = {false, false, false, false};
@@ -57,6 +70,7 @@ static void ClearEntireHDMIFrameBuffer(CBcmFrameBuffer &frameBuffer)
   }
 }
 
+/*
 static void DrawVUMeter(CBcmFrameBuffer &fb, int x, int y, int width, int height, const volatile unsigned pct[4], unsigned nCore)
 {
   if (g_bTrueFullscreen)
@@ -67,8 +81,8 @@ static void DrawVUMeter(CBcmFrameBuffer &fb, int x, int y, int width, int height
     return;
 
   unsigned pitchWords = fb.GetPitch() / 4;
-  unsigned screenW = fb.GetWidth();
-  unsigned screenH = fb.GetHeight();
+  unsigned screenW = CKernel::Get()->GetDisplayWidth();
+  unsigned screenH = CKernel::Get()->GetDisplayHeight();
 
   const int gap = 2;
   int subW = (width - gap) / 2;
@@ -110,6 +124,87 @@ static void DrawVUMeter(CBcmFrameBuffer &fb, int x, int y, int width, int height
     int borderSize = bHighlight ? 2 : 1;
     // u32 borderColor = bHighlight ? 0xFFFFFFFF : 0xFF7F7F7F;
     // int borderSize = bHighlight ? 2 : 1;
+
+    for (int dy = 0; dy < subH; dy++)
+    {
+      int py = qY + dy;
+      if (py < 0 || py >= (int)screenH)
+        continue;
+
+      for (int dx = 0; dx < subW; dx++)
+      {
+        int px = qX + dx;
+        if (px < 0 || px >= (int)screenW)
+          continue;
+
+        u32 color;
+        if (dx < borderSize || dx >= (subW - borderSize) || dy < borderSize || dy >= (subH - borderSize))
+        {
+          color = borderColor;
+        }
+        else if (dx <= filledWidth)
+        {
+          color = fillColor;
+        }
+        else
+        {
+          color = bgColor;
+        }
+        pBuffer[py * pitchWords + px] = color;
+      }
+    }
+  }
+}
+*/
+static void DrawVUMeter(CBcmFrameBuffer &fb, int x, int y, int width, int height, const volatile unsigned pct[4], unsigned nCore)
+{
+  if (g_bTrueFullscreen)
+    return;
+
+  u32 *pBuffer = GetFrameBufferPtr(fb);
+  if (!pBuffer)
+    return;
+
+  unsigned pitchWords = fb.GetPitch() / 4;
+  unsigned screenW = fb.GetWidth();   // Direct van fb!
+  unsigned screenH = fb.GetHeight();  // Direct van fb!
+
+  const int gap = 2;
+  int subW = (width - gap) / 2;
+  int subH = (height - gap) / 2;
+
+  if (subW <= 4 || subH <= 2)
+    return;
+
+  for (unsigned c = 0; c < 4; c++)
+  {
+    bool bHighlight = (nCore == c);
+    unsigned val = (pct[c] > 100) ? 100 : pct[c];
+
+    int qX = x + ((c & 1) ? (subW + gap) : 0);
+    int qY = y + ((c >= 2) ? (subH + gap) : 0);
+
+    int filledWidth = (subW * (int)val) / 100;
+
+    u32 fillColor;
+    if (bHighlight)
+    {
+      fillColor = (val < 60)   ? 0xFF00FF00
+                  : (val < 85) ? 0xFFFFFF00
+                               : 0xFFFF0000;
+    }
+    else
+    {
+      fillColor = (val < 60)   ? 0xFF007F00
+                  : (val < 85) ? 0xFF7F7F00
+                               : 0xFF7f0000;
+    }
+
+    u32 bgColor = 0xFF181818;
+    bool bCoreTurbo = CAtomRunner::Get() ? CAtomRunner::Get()->GetEmulator(c)->IsTurbo() : false;
+
+    u32 borderColor = bHighlight ? (bCoreTurbo ? 0xFF00FFFF : 0xFFFFFFFF) : 0xFF7F7F7F;
+    int borderSize = bHighlight ? 2 : 1;
 
     for (int dy = 0; dy < subH; dy++)
     {
@@ -966,18 +1061,21 @@ void CAtomRunner::KeyStatusHandlerRaw(unsigned char ucModifiers, const unsigned 
         g_bFullscreenMode = false;
         ClearEntireHDMIFrameBuffer(*s_pThis->m_pFrameBuffer);
       }
-      for (int c = 0; c < 4; c++)
-      {
-        g_SkipCounter[c] = 5;
-        s_InitializedVRAM[c] = false;
-        memset(s_LastVRAM[c], 0x01, sizeof(s_LastVRAM[c]));
-        s_pThis->m_AtomEmulator[c].ForceFullRedraw();
-      }
 
+      // Stop animatie op de gekozen core als deze nog draaide
       if (g_WelcomeAnim.IsPlaying(newCore))
       {
         g_WelcomeAnim.StopCore(newCore);
       }
+
+      for (int c = 0; c < 4; c++)
+      {
+        g_SkipCounter[c] = 5;
+        s_pThis->InvalidateQuadrantVRAM(c);
+        s_pThis->m_AtomEmulator[c].ForceFullRedraw();
+        s_pThis->m_AtomEmulator[c].ForceVRAMChanged();
+      }
+
       continue;
     }
 
@@ -1004,11 +1102,15 @@ void CAtomRunner::KeyStatusHandlerRaw(unsigned char ucModifiers, const unsigned 
     s_pThis->m_nActiveCore = newCore;
     activeCore = newCore;
 
-    // Forceer redraw van zowel het oude als het nieuwe kwadrant
-    s_InitializedVRAM[oldCore] = false;
-    s_InitializedVRAM[newCore] = false;
+    // Invalideer beide kwadranten volledig zodat actieve/inactieve
+    // achtergrondkleuren en emulator-RAM gegarandeerd integraal ververst worden
+    s_pThis->InvalidateQuadrantVRAM(oldCore);
+    s_pThis->InvalidateQuadrantVRAM(newCore);
+
     s_pThis->m_AtomEmulator[oldCore].ForceFullRedraw();
+    s_pThis->m_AtomEmulator[oldCore].ForceVRAMChanged();
     s_pThis->m_AtomEmulator[newCore].ForceFullRedraw();
+    s_pThis->m_AtomEmulator[newCore].ForceVRAMChanged();
   }
 
   CAtomEmulator &emu = s_pThis->m_AtomEmulator[activeCore];
@@ -1135,9 +1237,7 @@ void CAtomRunner::KeyboardRemovedHandler(CDevice *pDevice, void *pContext)
   }
 }
 
-// ------------------------------------------------------------
-// Fullscreen Text Mode (Mode 0) Renderer
-// ------------------------------------------------------------
+/*
 static void RenderSingleCoreFullscreenText(CBcmFrameBuffer &frameBuffer, unsigned nCoreId, const u8 *pTextVRAM)
 {
   if (!pTextVRAM || !frameBuffer.GetBuffer())
@@ -1181,9 +1281,13 @@ static void RenderSingleCoreFullscreenText(CBcmFrameBuffer &frameBuffer, unsigne
   }
 
   const u8 *pFont = CAtomRunner::Get()->GetEmulator(nCoreId)->GetVIDEO().GetFontData();
+  const uint8_t nCss = CAtomRunner::Get()->GetEmulator(nCoreId)->GetCss();
+  const u32 textFgColor = (nCss == 0) ? Palette8[1] : Palette8[8]; // Groen vs Oranje
 
   for (int row = 0; row < 16; row++)
   {
+    // uint8_t rowCss = CAtomRunner::Get()->GetEmulator(nCoreId)->GetRowCss(row);
+    //u32 textFgColor = (rowCss == 0) ? Palette8[1] : Palette8[8];
     for (int col = 0; col < 32; col++)
     {
       u8 rawByte = pTextVRAM[row * 32 + col];
@@ -1192,8 +1296,13 @@ static void RenderSingleCoreFullscreenText(CBcmFrameBuffer &frameBuffer, unsigne
 
       if (rawByte & 0x40)
       {
-        u32 blockColor = (rawByte & 0x80) ? Palette8[4] : Palette8[2];
-        u32 bgColor = (nCoreId == 1 || nCoreId == 2) ? Palette8[0] : Palette8[8];
+        u32 blockColor;
+        if (nCss == 0)
+          blockColor = (rawByte & 0x80) ? Palette8[4] : Palette8[2]; // Rood : Geel
+        else
+          blockColor = (rawByte & 0x80) ? Palette8[8] : Palette8[6]; // Oranje : Cyaan
+
+        u32 bgColor = (nCoreId == 1 || nCoreId == 2) ? Palette8[0] : Palette8[9];
 
         for (int cy = 0; cy < 12; cy++)
         {
@@ -1263,7 +1372,159 @@ static void RenderSingleCoreFullscreenText(CBcmFrameBuffer &frameBuffer, unsigne
             for (int cx = 0; cx < 8; cx++)
             {
               bool bPixelOn = (glyphBits & (0x80 >> cx)) != 0;
-              u32 color = bPixelOn ? 0xFF00FF00 : 0xFF000000;
+              u32 color = bPixelOn ? textFgColor : 0xFF000000;
+
+              for (int dx = 0; dx < scaleX; dx++)
+              {
+                int px = charBaseX + (cx * scaleX) + dx;
+                if (px >= 0 && px < (int)fbWidth)
+                {
+                  pDstRow[px] = color;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+*/
+static void RenderSingleCoreFullscreenText(CBcmFrameBuffer &frameBuffer, unsigned nCoreId, const u8 *pTextVRAM)
+{
+  if (!pTextVRAM || !frameBuffer.GetBuffer())
+    return;
+
+  u32 *pFB = GetFrameBufferPtr(frameBuffer);
+  if (!pFB)
+    return;
+
+  const u32 pitchWords = frameBuffer.GetPitch() / 4;
+  const u32 fbWidth = frameBuffer.GetWidth();
+  const u32 fbHeight = frameBuffer.GetHeight();
+
+  const int scaleX = 4;
+  const int scaleY = 4;
+  const int dstW = 256 * scaleX;
+  const int dstH = 192 * scaleY;
+
+  int startX = 0;
+  int startY = 0;
+
+  if (g_bTrueFullscreen)
+  {
+    if (fbWidth > (unsigned)dstW)
+      startX = (fbWidth - dstW) / 2;
+    if (fbHeight > (unsigned)dstH)
+      startY = (fbHeight - dstH) / 2;
+
+    for (unsigned y = 0; y < fbHeight; y++)
+    {
+      u32 *pRow = pFB + y * pitchWords;
+      for (unsigned x = 0; x < fbWidth; x++)
+      {
+        if (x < (unsigned)startX || x >= (unsigned)(startX + dstW) ||
+            y < (unsigned)startY || y >= (unsigned)(startY + dstH))
+        {
+          pRow[x] = 0xFF000000;
+        }
+      }
+    }
+  }
+
+  const u8 *pFont = CAtomRunner::Get()->GetEmulator(nCoreId)->GetVIDEO().GetFontData();
+
+  for (int row = 0; row < 16; row++)
+  {
+    // Bepaal CSS per tekstregel i.p.v. globaal over het hele scherm
+    uint8_t rowCss = CAtomRunner::Get()->GetEmulator(nCoreId)->GetRowCss(row);
+    const u32 textFgColor = (rowCss == 0) ? Palette8[1] : Palette8[8]; // Groen (0) vs Oranje (1)
+
+    for (int col = 0; col < 32; col++)
+    {
+      u8 rawByte = pTextVRAM[row * 32 + col];
+      int charBaseX = startX + (col * 8 * scaleX);
+      int charBaseY = startY + (row * 12 * scaleY);
+
+      if (rawByte & 0x40)
+      {
+        u32 blockColor;
+        if (rowCss == 0)
+          blockColor = (rawByte & 0x80) ? Palette8[4] : Palette8[2]; // Rood : Geel
+        else
+          blockColor = (rawByte & 0x80) ? Palette8[8] : Palette8[6]; // Oranje : Cyaan
+
+        u32 bgColor = (nCoreId == 1 || nCoreId == 2) ? Palette8[0] : Palette8[9];
+
+        for (int cy = 0; cy < 12; cy++)
+        {
+          bool bLeft = false, bRight = false;
+          if (cy < 4)
+          {
+            bLeft = (rawByte & 0x20) != 0;
+            bRight = (rawByte & 0x10) != 0;
+          }
+          else if (cy < 8)
+          {
+            bLeft = (rawByte & 0x08) != 0;
+            bRight = (rawByte & 0x04) != 0;
+          }
+          else
+          {
+            bLeft = (rawByte & 0x02) != 0;
+            bRight = (rawByte & 0x01) != 0;
+          }
+
+          u32 colLeft = bLeft ? blockColor : bgColor;
+          u32 colRight = bRight ? blockColor : bgColor;
+
+          for (int dy = 0; dy < scaleY; dy++)
+          {
+            int py = charBaseY + (cy * scaleY) + dy;
+            if (py < 0 || py >= (int)fbHeight)
+              continue;
+
+            u32 *pDstRow = pFB + py * pitchWords;
+
+            for (int dx = 0; dx < (4 * scaleX); dx++)
+            {
+              int px = charBaseX + dx;
+              if (px >= 0 && px < (int)fbWidth)
+                pDstRow[px] = colLeft;
+            }
+            for (int dx = (4 * scaleX); dx < (8 * scaleX); dx++)
+            {
+              int px = charBaseX + dx;
+              if (px >= 0 && px < (int)fbWidth)
+                pDstRow[px] = colRight;
+            }
+          }
+        }
+      }
+      else
+      {
+        u8 fontIndex = rawByte & 0x3F;
+        const u8 *pCharGlyph = &pFont[fontIndex * 12];
+        bool bInvert = (rawByte & 0x80) != 0;
+
+        for (int cy = 0; cy < 12; cy++)
+        {
+          u8 glyphBits = pCharGlyph[cy];
+          if (bInvert)
+            glyphBits = ~glyphBits;
+
+          for (int dy = 0; dy < scaleY; dy++)
+          {
+            int py = charBaseY + (cy * scaleY) + dy;
+            if (py < 0 || py >= (int)fbHeight)
+              continue;
+
+            u32 *pDstRow = pFB + py * pitchWords;
+
+            for (int cx = 0; cx < 8; cx++)
+            {
+              bool bPixelOn = (glyphBits & (0x80 >> cx)) != 0;
+              u32 color = bPixelOn ? textFgColor : 0xFF000000;
 
               for (int dx = 0; dx < scaleX; dx++)
               {
@@ -1479,14 +1740,16 @@ static void RenderCoreQuadrantDirect(CBcmFrameBuffer &frameBuffer, unsigned nCor
 
         if (P == Palette8[0])
         {
-          if (bIsActiveCore)
-          {
-            P = activeTextBg;
-          }
-          else if (nCoreId == 1 || nCoreId == 2)
-          {
-            P = Palette8[8];
-          }
+          // Achtergrond: subtiel grijs bij actieve core, diepzwart bij inactief
+          P = bIsActiveCore ? activeTextBg : 0xFF000000;
+        }
+        else if (!bIsActiveCore)
+        {
+          // Dim alle voorgrondkleuren uniform als dit kwadrant niet actief is (~63% helderheid)
+          u32 r = (((P >> 16) & 0xFF) * 160) / 255;
+          u32 g = (((P >> 8) & 0xFF) * 160) / 255;
+          u32 b = (((P) & 0xFF) * 160) / 255;
+          P = 0xFF000000 | (r << 16) | (g << 8) | b;
         }
 
         pDstRow[dx] = P;
@@ -1500,6 +1763,230 @@ static void RenderCoreQuadrantDirect(CBcmFrameBuffer &frameBuffer, unsigned nCor
   if (forceFullRedraw)
   {
     memcpy(pLastVRAM, pLocalVRAM, SRC_W * SRC_H);
+  }
+}
+
+/*
+static void RenderCoreQuadrantText(CBcmFrameBuffer &frameBuffer, unsigned nCoreId, const u8 *pTextVRAM)
+{
+  if (!pTextVRAM)
+    return;
+
+  u32 *pFB = GetFrameBufferPtr(frameBuffer);
+  if (!pFB)
+    return;
+
+  TQuadrantMetrics m = GetQuadrantMetrics(frameBuffer);
+
+  const int pitchWords = (int)(frameBuffer.GetPitch() / 4);
+  const int baseX = m.baseX[nCoreId];
+  const int baseY = m.baseY[nCoreId];
+
+  // Als de animatie nog speelt op deze core, geef die voorrang
+  if (g_WelcomeAnim.IsPlaying(nCoreId))
+  {
+    u32 *pQuadStart = pFB + (baseY * pitchWords) + baseX;
+    g_WelcomeAnim.DrawCurrentFrameCentered(pQuadStart, pitchWords, 0, 0, m.dstW, m.dstH, nCoreId);
+    s_InitializedVRAM[nCoreId] = false;
+    CAtomRunner::Get()->GetEmulator(nCoreId)->ResetVRAMChanged();
+    return;
+  }
+
+  const bool bIsActiveCore = (!g_bFullscreenMode && nCoreId == CAtomRunner::m_nActiveCore);
+
+  // Focus-afhankelijke kleuren: actief felgroen op subtiel grijs, inactief gedimd groen op diepzwart
+  const u32 textFgColor = bIsActiveCore ? 0xFF00FF00 : 0xFF008800;
+  const u32 textBgColor = bIsActiveCore ? 0xFF202020 : 0xFF000000;
+
+  const u8 *pFont = CAtomRunner::Get()->GetEmulator(nCoreId)->GetVIDEO().GetFontData();
+
+  // Schaal factoren ten opzichte van native 256x192
+  const u32 stepX16 = m.stepX16;
+  const u32 stepY16 = m.stepY16;
+
+  u32 srcY16 = 0;
+  for (unsigned dy = 0; dy < m.dstH; dy++)
+  {
+    unsigned sy = srcY16 >> 16;      // 0..191
+    unsigned textRow = sy / 12;      // 16 regels van 12 pixels hoog
+    unsigned charY   = sy % 12;      // scanline binnen karakter (0..11)
+
+    u32 *pDstRow = pFB + ((baseY + (int)dy) * pitchWords) + baseX;
+
+    u32 srcX16 = 0;
+    for (unsigned dx = 0; dx < m.dstW; dx++)
+    {
+      unsigned sx = srcX16 >> 16;    // 0..255
+      unsigned textCol = sx / 8;     // 32 kolommen van 8 pixels breed
+      unsigned charX   = sx % 8;     // bit binnen font (0..7)
+
+      u8 rawByte = pTextVRAM[textRow * 32 + textCol];
+      u32 pixelColor;
+
+      // Semigraphics mode check (bit 6 gezet)
+      if (rawByte & 0x40)
+      {
+        u32 blockColor = (rawByte & 0x80) ? Palette8[4] : Palette8[2];
+
+        // Dim semigraphics blokken als dit kwadrant niet actief is
+        if (!bIsActiveCore)
+        {
+          u32 r = (((blockColor >> 16) & 0xFF) * 160) / 255;
+          u32 g = (((blockColor >>  8) & 0xFF) * 160) / 255;
+          u32 b = (((blockColor      ) & 0xFF) * 160) / 255;
+          blockColor = 0xFF000000 | (r << 16) | (g << 8) | b;
+        }
+
+        bool bBit = false;
+        if (charY < 4)
+          bBit = (charX < 4) ? ((rawByte & 0x20) != 0) : ((rawByte & 0x10) != 0);
+        else if (charY < 8)
+          bBit = (charX < 4) ? ((rawByte & 0x08) != 0) : ((rawByte & 0x04) != 0);
+        else
+          bBit = (charX < 4) ? ((rawByte & 0x02) != 0) : ((rawByte & 0x01) != 0);
+
+        pixelColor = bBit ? blockColor : textBgColor;
+      }
+      else
+      {
+        // Normale font karakters
+        u8 fontIndex = rawByte & 0x3F;
+        u8 glyphByte = pFont[fontIndex * 12 + charY];
+        if (rawByte & 0x80)
+          glyphByte = ~glyphByte;
+
+        bool bPixelOn = (glyphByte & (0x80 >> charX)) != 0;
+        pixelColor = bPixelOn ? textFgColor : textBgColor;
+      }
+
+      pDstRow[dx] = pixelColor;
+      srcX16 += stepX16;
+    }
+    srcY16 += stepY16;
+  }
+}
+*/
+static void RenderCoreQuadrantText(CBcmFrameBuffer &frameBuffer, unsigned nCoreId, const u8 *pTextVRAM)
+{
+  if (!pTextVRAM)
+    return;
+
+  u32 *pFB = GetFrameBufferPtr(frameBuffer);
+  if (!pFB)
+    return;
+
+  TQuadrantMetrics m = GetQuadrantMetrics(frameBuffer);
+
+  const int pitchWords = (int)(frameBuffer.GetPitch() / 4);
+  const int baseX = m.baseX[nCoreId];
+  const int baseY = m.baseY[nCoreId];
+
+  if (g_WelcomeAnim.IsPlaying(nCoreId))
+  {
+    u32 *pQuadStart = pFB + (baseY * pitchWords) + baseX;
+    g_WelcomeAnim.DrawCurrentFrameCentered(pQuadStart, pitchWords, 0, 0, m.dstW, m.dstH, nCoreId);
+    s_InitializedVRAM[nCoreId] = false;
+    CAtomRunner::Get()->GetEmulator(nCoreId)->ResetVRAMChanged();
+    return;
+  }
+
+  const bool bIsActiveCore = (!g_bFullscreenMode && nCoreId == CAtomRunner::m_nActiveCore);
+  const u32 textBgColor = bIsActiveCore ? 0xFF202020 : 0xFF000000;
+  const u8 *pFont = CAtomRunner::Get()->GetEmulator(nCoreId)->GetVIDEO().GetFontData();
+
+  const u32 stepX16 = m.stepX16;
+  const u32 stepY16 = m.stepY16;
+
+  u32 srcY16 = 0;
+  int lastRow = -1;
+  u32 textFgColor = 0;
+  u32 semiColor0 = 0;
+  u32 semiColor1 = 0;
+
+  for (unsigned dy = 0; dy < m.dstH; dy++)
+  {
+    unsigned sy = srcY16 >> 16;
+    if (sy >= 192)
+      sy = 191;
+
+    unsigned textRow = sy / 12; // 0..15
+    unsigned charY = sy % 12;   // 0..11
+
+    // Update het palet alleen wanneer we op een nieuwe tekstregel terechtkomen:
+    if ((int)textRow != lastRow)
+    {
+      lastRow = (int)textRow;
+      uint8_t rowCss = CAtomRunner::Get()->GetEmulator(nCoreId)->GetRowCss(textRow);
+
+      if (rowCss == 0)
+      {
+        textFgColor = bIsActiveCore ? Palette8[1] : 0xFF008800; // Groen
+        semiColor0 = Palette8[2];                               // Geel (bit 7 = 0)
+        semiColor1 = Palette8[4];                               // Rood (bit 7 = 1)
+      }
+      else
+      {
+        textFgColor = bIsActiveCore ? Palette8[8] : 0xFF884000; // Oranje
+        semiColor0 = Palette8[6];                               // Cyaan (bit 7 = 0)
+        semiColor1 = Palette8[8];                               // Oranje (bit 7 = 1)
+      }
+
+      // Dim semigraphics kleuren voor inactieve vensters
+      if (!bIsActiveCore)
+      {
+        auto Dim = [](u32 c) -> u32
+        {
+          u32 r = (((c >> 16) & 0xFF) * 160) / 255;
+          u32 g = (((c >> 8) & 0xFF) * 160) / 255;
+          u32 b = (((c) & 0xFF) * 160) / 255;
+          return 0xFF000000 | (r << 16) | (g << 8) | b;
+        };
+        semiColor0 = Dim(semiColor0);
+        semiColor1 = Dim(semiColor1);
+      }
+    }
+
+    u32 *pDstRow = pFB + ((baseY + (int)dy) * pitchWords) + baseX;
+
+    u32 srcX16 = 0;
+    for (unsigned dx = 0; dx < m.dstW; dx++)
+    {
+      unsigned sx = srcX16 >> 16;
+      unsigned textCol = sx / 8;
+      unsigned charX = sx % 8;
+
+      u8 rawByte = pTextVRAM[textRow * 32 + textCol];
+      u32 pixelColor;
+
+      if (rawByte & 0x40)
+      {
+        u32 blockColor = (rawByte & 0x80) ? semiColor1 : semiColor0;
+
+        bool bBit = false;
+        if (charY < 4)
+          bBit = (charX < 4) ? ((rawByte & 0x20) != 0) : ((rawByte & 0x10) != 0);
+        else if (charY < 8)
+          bBit = (charX < 4) ? ((rawByte & 0x08) != 0) : ((rawByte & 0x04) != 0);
+        else
+          bBit = (charX < 4) ? ((rawByte & 0x02) != 0) : ((rawByte & 0x01) != 0);
+
+        pixelColor = bBit ? blockColor : textBgColor;
+      }
+      else
+      {
+        u8 fontIndex = rawByte & 0x3F;
+        u8 glyphByte = pFont[fontIndex * 12 + charY];
+        if (rawByte & 0x80)
+          glyphByte = ~glyphByte;
+
+        bool bPixelOn = (glyphByte & (0x80 >> charX)) != 0;
+        pixelColor = bPixelOn ? textFgColor : textBgColor;
+      }
+
+      pDstRow[dx] = pixelColor;
+      srcX16 += stepX16;
+    }
+    srcY16 += stepY16;
   }
 }
 
@@ -1542,7 +2029,18 @@ void CAtomRunner::ProcessEmulatorFrame(unsigned coreIdx)
     if (bAnimPlaying || bVRAM || (++g_SkipCounter[coreIdx] >= 5))
     {
       g_SkipCounter[coreIdx] = 0;
-      RenderCoreQuadrantDirect(*m_pFrameBuffer, coreIdx, m_AtomEmulator[coreIdx].GetVRAMPointer());
+
+      if (gfxMode == 0)
+      {
+        // Tekstmodus leest direct uit 6502 RAM ($8000)
+        RenderCoreQuadrantText(*m_pFrameBuffer, coreIdx, m_AtomEmulator[coreIdx].GetRAM() + 0x8000);
+      }
+      else
+      {
+        // Grafische modi lezen uit de pixel VRAM buffer
+        RenderCoreQuadrantDirect(*m_pFrameBuffer, coreIdx, m_AtomEmulator[coreIdx].GetVRAMPointer());
+      }
+
       m_AtomEmulator[coreIdx].ResetVRAMChanged();
     }
   }

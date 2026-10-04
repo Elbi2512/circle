@@ -50,8 +50,10 @@ void CVia6522::UpdateIFR()
     }
 }
 
+/*
 void CVia6522::UpdateTimers(int cycles)
 {
+    // Verwerk Timer 1
     // Verwerk Timer 1
     if (m_t1c < -3)
     {
@@ -75,6 +77,10 @@ void CVia6522::UpdateTimers(int cycles)
         {
             m_t1hit = 1;
         }
+        if (!(m_acr & 0x40))
+        {
+            m_t1hit = 1;
+        }
     }
 
     // Verwerk Timer 2
@@ -87,6 +93,52 @@ void CVia6522::UpdateTimers(int cycles)
                 m_ifr |= TIMER2INT;
                 UpdateIFR();
             }
+            m_t2hit = 1;
+        }
+    }
+}
+
+*/
+
+void CVia6522::UpdateTimers(int cycles)
+{
+    // Verwerk Timer 1
+    if (m_t1c < 0)
+    {
+        if (!m_t1hit)
+        {
+            m_ifr |= TIMER1INT;
+            UpdateIFR();
+
+            if (m_acr & 0x80)
+            {
+                m_timerout ^= 1; // PB7 toggle
+            }
+
+            // In one-shot mode triggert hij slechts eenmaal per write naar T1CH
+            if (!(m_acr & 0x40))
+            {
+                m_t1hit = 1;
+            }
+        }
+
+        // 6522 reload formule: periode is latch + 2 cycli
+        if (m_acr & 0x40) // Free-running
+        {
+            while (m_t1c < 0)
+            {
+                m_t1c += (m_t1l + 2);
+            }
+        }
+    }
+
+    // Verwerk Timer 2 (alleen one-shot timer modus)
+    if (!(m_acr & 0x20))
+    {
+        if (m_t2c < 0 && !m_t2hit)
+        {
+            m_ifr |= TIMER2INT;
+            UpdateIFR();
             m_t2hit = 1;
         }
     }

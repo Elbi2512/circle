@@ -21,8 +21,8 @@
 
 #define MAX_ITERATION 1024
 
-#define GRID_W 200
-#define GRID_H 200
+#define GRID_W 512
+#define GRID_H 512
 
 struct Point3D {
     float x, y, z;
