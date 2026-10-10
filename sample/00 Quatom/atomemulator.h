@@ -54,6 +54,9 @@ extern volatile bool g_bTrueFullscreen;
 class CAtomEmulator
 {
 public:
+       // Toevoegen voor GPIO interrupt triggers:
+    void SetNmi(int nmi) { m_nmi = nmi; }
+    void SetExternalIrq(int irq) { m_interrupt = irq; }
     CAtomEmulator(void);
     ~CAtomEmulator();
 
@@ -62,6 +65,8 @@ public:
     void Update();
     void Exec6502(int linenum, int cpl);
     void PollTime(int c);
+    // Allow external GPIO sync to push sampled data into VIA
+    void SetViaPortBInputs(uint8_t inputs);
 
     // Geheugen- en I/O-toegang
     uint8_t ReadMem(uint16_t addr);

@@ -2,6 +2,24 @@ CIRCLEHOME = /home/lbijn/circle
 
 INCLUDE += -I $(CIRCLEHOME)/addon -I $(CIRCLEHOME)/addon/fatfs
 
+# Ensure required include paths are present in CPPFLAGS as well so that
+# builds which override CPPFLAGS (for example: make CPPFLAGS="-DUSE_HW_GPIO=1")
+# still get the project's include directories.
+CPPFLAGS += -I $(CIRCLEHOME)/include -I $(CIRCLEHOME) -I $(CIRCLEHOME)/addon -I $(CIRCLEHOME)/addon/fatfs
+
+# NOTE: The use of CPPFLAGS to inject -DUSE_HW_GPIO into the build caused
+# fragile behavior with the project's Rules.mk and toolchain on some hosts.
+# To keep builds stable, USE_HW_GPIO is now controlled directly in source.
+# Edit the macro in atomemulator.cpp near the GPIO implementation block:
+#   // Set USE_HW_GPIO to 1 to enable hardware GPIO, or 0 for full emulation
+#   #define USE_HW_GPIO 0
+# This avoids Makefile-level overrides that remove required include paths.
+
+# Disable dependency checking for this sample so that builds which override
+# CPPFLAGS still succeed without requiring project-relative symlinks for
+# header paths recorded in stale .d dependency files.
+CHECK_DEPS = 0
+
 OBJS = main.o kernel.o atom.o atomemulator.o via6522.o pia8255.o AtomMC.o AtomVideo.o textconsole.o
 
 ADDON_DIR = $(CIRCLEHOME)/addon/SDCard

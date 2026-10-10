@@ -26,6 +26,16 @@ public:
     // Interrupt status opvragen
     bool IsInterruptPending() const { return (m_ifr & 0x80) != 0; }
 
+    // Expose output latches / DDR for external GPIO sync
+    uint8_t GetOutputA() const { return (uint8_t)(m_ora & m_ddra); }
+    uint8_t GetOutputB() const { return (uint8_t)(m_orb & m_ddrb); }
+    uint8_t GetDDRA() const { return m_ddra; }
+    uint8_t GetDDRB() const { return m_ddrb; }
+
+    // Allow external code to push sampled external input levels into the VIA
+    void SetPortAInputs(uint8_t inputs);
+    void SetPortBInputs(uint8_t inputs);
+
 private:
     void UpdateIFR();
 

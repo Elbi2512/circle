@@ -1,7 +1,7 @@
 #ifndef _kernel_h
 #define _kernel_h
 
-#include <circle/actled.h>
+#include <lib/actled.h>
 #include <circle/koptions.h>
 #include <circle/devicenameservice.h>
 #include <circle/screen.h>

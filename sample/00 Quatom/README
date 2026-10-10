@@ -53,6 +53,7 @@ Code
 ?#bfe3 = != → copies a master cfg file with WiFi credentials to a valid name
 ?#bfe4: 0 wifi succesfully attached to the router, !=0 if not
 
+
 A hard reset of the Pi Zero is required to activate this.
 
 On the SD card there is a binary file containing the animated MP5 Atom: a 168‑frame combined 256×142 32‑bit BMP animation.
@@ -75,3 +76,5 @@ Change log:
        added: check if connected to the actual network and reflect status on #BFE4
 0.93 - bugfix (11) findings
 0.94 - bugfix, due to double check if I forgot some minor adjustments (And I did...) 
+0.95 - fixed IRQ error in 6522 via code; relocated MMC to page #b5xx; remaped shared pages between cores to #b1xx-#b4ff (255 bytes for each core)
+0.96 - framework for #define USE_HW_GPIO 0 added (Promote to QuanTom: Roland's drop-in board)

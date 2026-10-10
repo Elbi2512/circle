@@ -6,12 +6,34 @@
 #include <circle/devicenameservice.h>
 #include <circle/net/ntpdaemon.h>
 #include <circle/gpiopin.h>
+#include <circle/bcm2835.h>
+#include <circle/memio.h>
 
 #define DRIVE "SD:"
 #define FIRMWARE_PATH DRIVE "/firmware/"
 #define CONFIG_FILE DRIVE "/wpa_supplicant.conf"
 
 static const char FromKernel[] = "kernel";
+
+
+
+void Setup1MHzHardwareClock(void)
+{
+    // 1. Configureer GPIO 4 als GPCLK0 (ALT0)
+    CGPIOPin clkPin(4, GPIOModeAlternateFunction0);
+
+    // 2. Stop GPCLK0 en wacht tot de generator niet meer bezig is
+    write32(ARM_CM_GP0CTL, ARM_CM_PASSWD | (1 << 5)); // KILL bit
+    while (read32(ARM_CM_GP0CTL) & (1 << 7)) {}        // Wacht op BUSY bit
+
+    // 3. Stel deler in: 19.2 MHz oscillator delen door 19.2 = 1.000 MHz
+    // Integer divider = 19 (0x13), Fractioneel = 0.2 * 4096 = 819 (0x333)
+    write32(ARM_CM_GP0DIV, ARM_CM_PASSWD | (19 << 12) | 819);
+
+    // 4. Start GPCLK0 met de 19.2 MHz oscillator (SRC = 1) en MASH = 1 (voor fractionele middeling)
+    // of gebruik een zuivere integer deler als je klokbron anders is geconfigureerd.
+    write32(ARM_CM_GP0CTL, ARM_CM_PASSWD | (1 << 9) | (1 << 4) | 1);
+}
 
 CKernel *CKernel::s_pThis = nullptr;
 
@@ -51,6 +73,8 @@ boolean CKernel::Initialize(void)
         bOK = m_Interrupt.Initialize();
     if (bOK)
         bOK = m_Timer.Initialize();
+   // if (bOK)
+   //     Setup1MHzHardwareClock(); // 1 MHz hardware clock// change of plan: niet doen
     if (bOK)
         bOK = m_Serial.Initialize(115200);
     if (bOK)

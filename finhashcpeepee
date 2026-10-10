@@ -1,0 +1,445 @@
+#define _CRT_SECURE_NO_WARNINGS
+#pragma warning(disable : 4996)
+
+// 260928 inzicht, nav deep dive in de code van de FinanceHash, heb ik een C++ implementatie gemaakt die de payload kan comprimeren, versleutelen en weer uitpakken. De code gebruikt RLE-compressie, base62-encoding en een eenvoudige XOR-versleuteling met een geheime sleutel. De CRC16 wordt gebruikt voor integriteitscontrole.
+
+#include <iostream>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <stdlib.h>
+#include <time.h>
+
+/* Frequentie constanten */
+#define FREQ_MONTHLY    1
+#define FREQ_QUARTERLY  2
+#define FREQ_YEARLY     3
+
+#pragma pack(push, 1)
+typedef struct
+{
+    char        mandate_id[36];         /* SEPA UMR: max 35 tekens + \0 */
+    char        purpose_name[64];       /* Doel / Fondsnaam */
+    uint8_t     status;                 /* Status: 0=Inactief, 1=Actief, 2=Gepauzeerd, etc. */
+    uint8_t     frequency;              /* 1=Maandelijks, 2=Kwartaal, 3=Jaarlijks */
+
+    /* Financiële instellingen */
+    uint32_t    current_amount_cents;   /* Bedrag in centen */
+    bool        cover_fees;             /* Kostendekking */
+    uint16_t    fee_amount_cents;       /* Transactiekostentoeslag */
+
+    /* Incassoplanning (Unix timestamp of YYYYMMDD) */
+    uint32_t    first_collection_date;  /* Eerste incassodatum */
+    uint32_t    next_collection_date;   /* Volgende geplande incassodatum */
+
+    /* Mutaties via het lid */
+    uint32_t    new_amount_cents;       /* Nieuw gekozen toezeggingsbedrag */
+    char        new_iban[35];           /* Nieuwe IBAN bij wijziging: max 34 tekens + \0 */
+    uint32_t    effective_date;         /* Ingangsdatum wijziging */
+    bool        dirty_flag;             /* true: wijziging staat klaar */
+
+    /* Huidige actieve SEPA gegevens */
+    char        iban[35];               /* Huidige IBAN: max 34 tekens + \0 */
+    uint32_t    mandate_date;           /* Datum ondertekening machtiging */
+} Record;
+
+typedef struct
+{
+    Record   records[2];
+    uint16_t ID;
+    uint16_t crc;
+} Payload;
+#pragma pack(pop)
+
+static const uint8_t SECRET_KEY[32] = {
+    0x4A, 0x7D, 0x1F, 0x8E, 0x93, 0x0C, 0xB2, 0x56,
+    0xF1, 0x38, 0xA7, 0x6E, 0x4D, 0xC9, 0x80, 0x2B,
+    0x15, 0x6A, 0xD4, 0x7E, 0x33, 0x8F, 0x2C, 0xB1,
+    0x92, 0x0E, 0x57, 0xA4, 0x6D, 0xF8, 0x1B, 0xC3
+};
+
+/* CRC16 (Modbus poly 0xA001) */
+uint16_t CRC16(const uint8_t* data, size_t len)
+{
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 0; i < len; i++)
+    {
+        crc ^= data[i];
+        for (int j = 0; j < 8; j++)
+        {
+            if (crc & 1)
+                crc = (crc >> 1) ^ 0xA001;
+            else
+                crc >>= 1;
+        }
+    }
+    return crc;
+}
+
+void Payload_UpdateCRC(Payload* p)
+{
+    size_t crc_len = sizeof(Payload) - sizeof(p->crc);
+    p->crc = CRC16((const uint8_t*)p, crc_len);
+}
+
+/* RLE Compressie met marker byte 0xFE */
+#define RLE_ESCAPE 0xFE
+
+uint8_t* CompressPayload(const uint8_t* in, size_t in_len, size_t* out_len)
+{
+    uint8_t* out = (uint8_t*)malloc(in_len * 2 + 8);
+    size_t in_idx = 0;
+    size_t out_idx = 0;
+
+    while (in_idx < in_len)
+    {
+        uint8_t b = in[in_idx];
+        size_t run = 1;
+        while (in_idx + run < in_len && in[in_idx + run] == b && run < 255)
+        {
+            run++;
+        }
+
+        if (run >= 4 || b == RLE_ESCAPE)
+        {
+            out[out_idx++] = RLE_ESCAPE;
+            out[out_idx++] = (uint8_t)run;
+            out[out_idx++] = b;
+            in_idx += run;
+        }
+        else
+        {
+            for (size_t k = 0; k < run; k++)
+                out[out_idx++] = b;
+            in_idx += run;
+        }
+    }
+
+    *out_len = out_idx;
+    return out;
+}
+
+uint8_t* DecompressPayload(const uint8_t* in, size_t in_len, size_t expected_len)
+{
+    uint8_t* out = (uint8_t*)malloc(expected_len);
+    size_t in_idx = 0;
+    size_t out_idx = 0;
+
+    while (in_idx < in_len && out_idx < expected_len)
+    {
+        if (in[in_idx] == RLE_ESCAPE)
+        {
+            if (in_idx + 2 >= in_len) { free(out); return NULL; }
+            uint8_t run = in[in_idx + 1];
+            uint8_t val = in[in_idx + 2];
+            in_idx += 3;
+
+            for (uint8_t k = 0; k < run && out_idx < expected_len; k++)
+            {
+                out[out_idx++] = val;
+            }
+        }
+        else
+        {
+            out[out_idx++] = in[in_idx++];
+        }
+    }
+
+    if (out_idx != expected_len)
+    {
+        free(out);
+        return NULL;
+    }
+    return out;
+}
+
+static const char BASE62[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+static const char BASE64_CRC[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+char* base62_encode(const uint8_t* data, size_t len)
+{
+    size_t out_len = (len * 8 + 5) / 6 + 8;
+    char* out = (char*)calloc(out_len, 1);
+
+    uint8_t* temp = (uint8_t*)malloc(len);
+    memcpy(temp, data, len);
+
+    size_t pos = 0;
+    size_t start = 0;
+
+    while (start < len) {
+        uint32_t remainder = 0;
+        for (size_t i = start; i < len; i++) {
+            uint32_t value = remainder * 256 + temp[i];
+            temp[i] = value / 62;
+            remainder = value % 62;
+        }
+        out[pos++] = BASE62[remainder];
+        while (start < len && temp[start] == 0) {
+            start++;
+        }
+    }
+
+    for (size_t i = 0; i < len && data[i] == 0; i++) {
+        out[pos++] = BASE62[0];
+    }
+
+    out[pos] = '\0';
+    free(temp);
+
+    for (size_t i = 0; i < pos / 2; i++) {
+        char t = out[i];
+        out[i] = out[pos - 1 - i];
+        out[pos - 1 - i] = t;
+    }
+    return out;
+}
+
+int base62_value(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'z') return c - 'a' + 36;
+    return -1;
+}
+
+uint8_t* base62_decode(const char* str, size_t* out_len)
+{
+    size_t str_len = strlen(str);
+    size_t max_bytes = (str_len * 6) / 8 + 8;
+    uint8_t* out = (uint8_t*)calloc(max_bytes, 1);
+
+    size_t bytes_count = 1;
+
+    for (size_t i = 0; i < str_len; i++) {
+        int v = base62_value(str[i]);
+        if (v < 0) continue;
+
+        uint32_t carry = v;
+        for (size_t j = 0; j < bytes_count; j++) {
+            uint32_t val = out[max_bytes - 1 - j] * 62 + carry;
+            out[max_bytes - 1 - j] = val & 0xFF;
+            carry = val >> 8;
+        }
+        while (carry > 0) {
+            bytes_count++;
+            out[max_bytes - bytes_count] = carry & 0xFF;
+            carry >>= 8;
+        }
+    }
+
+    size_t leading_zeros = 0;
+    for (size_t i = 0; i < str_len && str[i] == BASE62[0]; i++) {
+        leading_zeros++;
+    }
+
+    size_t final_len = bytes_count;
+    if (out[max_bytes - bytes_count] == 0 && bytes_count > 1) {
+        final_len--;
+    }
+    final_len += leading_zeros;
+
+    uint8_t* actual_out = (uint8_t*)malloc(final_len);
+    memset(actual_out, 0, leading_zeros);
+    memcpy(actual_out + leading_zeros, out + (max_bytes - bytes_count + (bytes_count - (final_len - leading_zeros))), final_len - leading_zeros);
+
+    free(out);
+    *out_len = final_len;
+    return actual_out;
+}
+
+char* encode_crc16_base64(uint16_t crc)
+{
+    char* out = (char*)malloc(4);
+    out[0] = BASE64_CRC[(crc >> 12) & 0x3F];
+    out[1] = BASE64_CRC[(crc >> 6) & 0x3F];
+    out[2] = BASE64_CRC[(crc >> 0) & 0x3F];
+    out[3] = '\0';
+    return out;
+}
+
+int base64_crc_value(char c)
+{
+    const char* p = strchr(BASE64_CRC, c);
+    if (!p) return -1;
+    return (int)(p - BASE64_CRC);
+}
+
+uint16_t decode_crc16_base64(const char* str)
+{
+    int a = base64_crc_value(str[0]);
+    int b = base64_crc_value(str[1]);
+    int c = base64_crc_value(str[2]);
+    return (uint16_t)((a << 12) | (b << 6) | c);
+}
+
+void xor_crypt(uint8_t* data, size_t len, const uint8_t* key, size_t key_len)
+{
+    for (size_t i = 0; i < len; i++) {
+        data[i] ^= key[i % key_len];
+    }
+}
+
+char* Payload_CompressEncrypt(const Payload* payload, const uint8_t* key, size_t key_len)
+{
+    size_t comp_len = 0;
+    uint8_t* compressed = CompressPayload((const uint8_t*)payload, sizeof(Payload), &comp_len);
+
+    printf("Originele Payload: %zu bytes -> Gecomprimeerd: %zu bytes (%.1f%% reductie)\n",
+        sizeof(Payload), comp_len, 100.0 - ((double)comp_len / sizeof(Payload) * 100.0));
+
+    xor_crypt(compressed, comp_len, key, key_len);
+
+    char* encoded = base62_encode(compressed, comp_len);
+    free(compressed);
+
+    size_t enc_len = strlen(encoded);
+    uint16_t crc = CRC16((const uint8_t*)encoded, enc_len);
+    char* crc64 = encode_crc16_base64(crc);
+
+    char* final_str = (char*)malloc(enc_len + 3 + 1);
+    strcpy(final_str, encoded);
+    strcat(final_str, crc64);
+
+    free(encoded);
+    free(crc64);
+
+    return final_str;
+}
+
+bool Payload_DecompressDecrypt(const char* str, Payload* out, const uint8_t* key, size_t key_len)
+{
+    size_t total_len = strlen(str);
+    if (total_len < 4) return false;
+
+    size_t enc_len = total_len - 3;
+
+    char* data62 = (char*)malloc(enc_len + 1);
+    memcpy(data62, str, enc_len);
+    data62[enc_len] = '\0';
+
+    char crc64[4];
+    memcpy(crc64, str + enc_len, 3);
+    crc64[3] = '\0';
+
+    uint16_t crc_expected = decode_crc16_base64(crc64);
+    uint16_t crc_actual = CRC16((const uint8_t*)data62, enc_len);
+
+    if (crc_actual != crc_expected) {
+        printf("Fout: Externe string-CRC mismatch!\n");
+        free(data62);
+        return false;
+    }
+
+    size_t comp_len = 0;
+    uint8_t* decrypted = base62_decode(data62, &comp_len);
+    free(data62);
+
+    xor_crypt(decrypted, comp_len, key, key_len);
+
+    uint8_t* decompressed = DecompressPayload(decrypted, comp_len, sizeof(Payload));
+    free(decrypted);
+
+    if (!decompressed) {
+        printf("Fout: Decompressie mislukt!\n");
+        return false;
+    }
+
+    memcpy(out, decompressed, sizeof(Payload));
+    free(decompressed);
+
+    uint16_t crc_calc = CRC16((const uint8_t*)out, sizeof(Payload) - sizeof(out->crc));
+    if (crc_calc != out->crc) {
+        printf("Fout: Interne Payload CRC mismatch!\n");
+        return false;
+    }
+
+    return true;
+}
+
+static const char* format_frequency(uint8_t f)
+{
+    switch (f) {
+    case FREQ_MONTHLY:   return "Maandelijks";
+    case FREQ_QUARTERLY: return "Kwartaal";
+    case FREQ_YEARLY:    return "Jaarlijks";
+    default:             return "Onbekend";
+    }
+}
+
+int main()
+{
+    Payload payload = { 0 };
+
+    /* Slot 0: Actieve incasso met klaargezette IBAN-wijziging */
+    strncpy(payload.records[0].mandate_id, "MNDT-12345-VVB", sizeof(payload.records[0].mandate_id) - 1);
+    strncpy(payload.records[0].purpose_name, "Vaste Vrijwillige Bijdrage", sizeof(payload.records[0].purpose_name) - 1);
+    payload.records[0].status = 1;
+    payload.records[0].frequency = FREQ_MONTHLY;
+
+    payload.records[0].current_amount_cents = 7500;
+    payload.records[0].cover_fees = true;
+    payload.records[0].fee_amount_cents = 25;
+
+    payload.records[0].first_collection_date = 1714560000;
+    payload.records[0].next_collection_date = 1717152000;
+
+    /* Mutatie: lid geeft nieuwe IBAN en nieuw bedrag door */
+    payload.records[0].new_amount_cents = 8500;
+    strncpy(payload.records[0].new_iban, "NL02ABNA0123456789", sizeof(payload.records[0].new_iban) - 1);
+    payload.records[0].effective_date = 1719792000;
+    payload.records[0].dirty_flag = true;
+
+    /* Huidige rekening */
+    strncpy(payload.records[0].iban, "NL94RABO0333090640", sizeof(payload.records[0].iban) - 1);
+    payload.records[0].mandate_date = 1714560000;
+
+    /* Slot 1: Tweede incasso (nog leeg) */
+    strncpy(payload.records[1].mandate_id, "MNDT-12345-VVB", sizeof(payload.records[1].mandate_id) - 1);
+    strncpy(payload.records[1].purpose_name, "Opbouw Mozaiek0341 Bijdrage", sizeof(payload.records[1].purpose_name) - 1);
+    payload.records[1].status = 1;
+	payload.ID = 42;
+
+    Payload_UpdateCRC(&payload);
+    printf("Payload size: %zu bytes\n", sizeof(Payload));
+    printf("Originele Payload CRC: 0x%04X\n", payload.crc);
+
+    /* Inpakken en comprimeren */
+    char* encoded_str = Payload_CompressEncrypt(&payload, SECRET_KEY, sizeof(SECRET_KEY));
+    printf("\nGecomprimeerde en versleutelde ASCII string (%zu tekens):\n%s\n\n", strlen(encoded_str), encoded_str);
+
+    /* Weer uitpakken */
+    Payload restored = { 0 };
+    if (Payload_DecompressDecrypt(encoded_str, &restored, SECRET_KEY, sizeof(SECRET_KEY)))
+    {
+        printf("Succesvol uitgepakt en gevalideerd!\n");
+        for (int i = 0; i < 2; i++)
+        {
+            printf("\n--- Slot %d ---\n", i);
+            printf("Mandaat:       %s\n", restored.records[i].mandate_id);
+            printf("Doel:          %s\n", restored.records[i].purpose_name);
+            printf("Status:        %u\n", restored.records[i].status);
+            printf("Frequentie:    %s (%u)\n", format_frequency(restored.records[i].frequency), restored.records[i].frequency);
+            printf("Huidig bedrag: EUR %.2f\n", restored.records[i].current_amount_cents / 100.0);
+            printf("Kosten v. lid: %s (+EUR %.2f)\n", restored.records[i].cover_fees ? "Ja" : "Nee", restored.records[i].fee_amount_cents / 100.0);
+            printf("Huidige IBAN:  %s\n", restored.records[i].iban);
+            printf("Eerste datum:  %u\n", restored.records[i].first_collection_date);
+            printf("Volgende datum:%u\n", restored.records[i].next_collection_date);
+
+            if (restored.records[i].dirty_flag)
+            {
+                printf(">> MUTATIE KLAAR:\n");
+                printf("   Nieuw bedrag: EUR %.2f\n", restored.records[i].new_amount_cents / 100.0);
+                printf("   Nieuwe IBAN:  %s\n", restored.records[i].new_iban);
+                printf("   Ingangsdatum: %u\n", restored.records[i].effective_date);
+            }
+        }
+    }
+    else
+    {
+        printf("Uitpakken mislukt!\n");
+    }
+
+    free(encoded_str);
+    return 0;
+}

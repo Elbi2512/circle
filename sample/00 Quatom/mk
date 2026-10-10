@@ -1,0 +1,24 @@
+#!/bin/sh
+# Simple wrapper to emulate "make CPPFLAGS=..." for USE_HW_GPIO defines.
+# Usage: ./mk "-DUSE_HW_GPIO=1" [other make args]
+# It extracts -DUSE_HW_GPIO=N and re-invokes make with USE_HW_GPIO=N.
+
+if [ $# -lt 1 ]; then
+  echo "Usage: $0 \"-DUSE_HW_GPIO=1\" [make args]"
+  echo "Example: $0 \"-DUSE_HW_GPIO=1\" -j4"
+  exit 2
+fi
+USER_FLAGS="$1"
+shift
+USE=0
+case "$USER_FLAGS" in
+  *-DUSE_HW_GPIO=1*) USE=1 ;;
+  *-DUSE_HW_GPIO=0*) USE=0 ;;
+  *)
+    echo "No -DUSE_HW_GPIO=N found in '$USER_FLAGS' — passing flags through to make."
+    exec make CPPFLAGS="$USER_FLAGS" "$@"
+    ;;
+esac
+
+# Reinvoke make with the extracted USE_HW_GPIO and any additional args
+exec make USE_HW_GPIO=$USE "$@"

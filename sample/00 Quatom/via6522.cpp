@@ -200,7 +200,7 @@ void CVia6522::Write(uint16_t addr, uint8_t val)
             m_timerout = 0;
         }
         m_t1l = (m_t1l & 0xFF) | (static_cast<int32_t>(val) << 8);
-        m_t1c = m_t1l + 1;
+        m_t1c = m_t1l + 2; // Use latch+2 cycles for initial period (matches reload behavior)
         m_ifr &= ~TIMER1INT;
         UpdateIFR();
         m_t1hit = 0;
@@ -327,4 +327,17 @@ uint8_t CVia6522::Read(uint16_t addr)
     }
 
     return 0xFF;
+}
+
+// Push sampled external input levels into the VIA port registers.
+void CVia6522::SetPortAInputs(uint8_t inputs)
+{
+    // Only affect bits configured as inputs in DDR
+    m_porta = (m_porta & m_ddra) | (inputs & ~m_ddra);
+}
+
+void CVia6522::SetPortBInputs(uint8_t inputs)
+{
+    m_irb = inputs;
+    m_portb = (m_portb & m_ddrb) | (inputs & ~m_ddrb);
 }
