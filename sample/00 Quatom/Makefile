@@ -20,7 +20,7 @@ CPPFLAGS += -I $(CIRCLEHOME)/include -I $(CIRCLEHOME) -I $(CIRCLEHOME)/addon -I 
 # header paths recorded in stale .d dependency files.
 CHECK_DEPS = 0
 
-OBJS = main.o kernel.o atom.o atomemulator.o via6522.o pia8255.o AtomMC.o AtomVideo.o textconsole.o
+OBJS = main.o kernel.o atom.o atomemulator.o via6522.o pia8255.o AtomMC.o AtomVideo.o textconsole.o debugger.o
 
 ADDON_DIR = $(CIRCLEHOME)/addon/SDCard
 

@@ -15,8 +15,6 @@
 
 static const char FromKernel[] = "kernel";
 
-
-
 void Setup1MHzHardwareClock(void)
 {
     // 1. Configureer GPIO 4 als GPCLK0 (ALT0)
@@ -24,7 +22,9 @@ void Setup1MHzHardwareClock(void)
 
     // 2. Stop GPCLK0 en wacht tot de generator niet meer bezig is
     write32(ARM_CM_GP0CTL, ARM_CM_PASSWD | (1 << 5)); // KILL bit
-    while (read32(ARM_CM_GP0CTL) & (1 << 7)) {}        // Wacht op BUSY bit
+    while (read32(ARM_CM_GP0CTL) & (1 << 7))
+    {
+    } // Wacht op BUSY bit
 
     // 3. Stel deler in: 19.2 MHz oscillator delen door 19.2 = 1.000 MHz
     // Integer divider = 19 (0x13), Fractioneel = 0.2 * 4096 = 819 (0x333)
@@ -73,8 +73,8 @@ boolean CKernel::Initialize(void)
         bOK = m_Interrupt.Initialize();
     if (bOK)
         bOK = m_Timer.Initialize();
-   // if (bOK)
-   //     Setup1MHzHardwareClock(); // 1 MHz hardware clock// change of plan: niet doen
+    // if (bOK)
+    //     Setup1MHzHardwareClock(); // 1 MHz hardware clock// change of plan: niet doen
     if (bOK)
         bOK = m_Serial.Initialize(115200);
     if (bOK)
@@ -104,12 +104,13 @@ boolean CKernel::Initialize(void)
             m_Logger.Write(FromKernel, LogError, "Kan SD-kaart niet mounten op %s (FRESULT=%d)!", DRIVE, res);
         }
     }
-
+// #ifndef USE_HW_GPIO
     // 4. USB Host Controller
     if (bOK)
     {
         bOK = m_USBHCI.Initialize();
     }
+// #endif
 
     FILINFO fno;
     if (f_stat(CONFIG_FILE, &fno) == FR_OK) // DRIVE verwijderd!

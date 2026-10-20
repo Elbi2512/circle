@@ -1,3 +1,4 @@
+#define USE_HW_GPIO 0
 #include "kernel.h"
 #include <fcntl.h>
 #include <unistd.h>
@@ -24,6 +25,33 @@
 #include <string.h> // Voor memset
 #include <stdlib.h> // Voor rand
 #include <circle/types.h>
+#if USE_HW_GPIO
+#include <circle/bcm2835.h>
+#include <circle/memio.h>
+#include <circle/spinlock.h>
+
+#define PIN_PHI2 4
+#define PIN_RW 12
+// Register offsets ten opzichte van ARM_GPIO_GPFSEL0
+#define GPIO_GPFSEL0 ARM_GPIO_GPFSEL0
+#define GPIO_GPFSEL1 (ARM_GPIO_GPFSEL0 + 0x04)
+#define GPIO_GPFSEL2 (ARM_GPIO_GPFSEL0 + 0x08)
+
+static void GpioInitPins(void);
+static void GpioSetAddress(uint16_t addr);
+static void GpioSetA15(int v);
+static void GpioSetRW(int v);
+static void GpioSetDataDirectionOut(void);
+static void GpioSetDataDirectionIn(void);
+static void GpioSetData(uint8_t val);
+static uint8_t GpioReadData(void);
+static void GpioSyncControlInputs(class CAtomEmulator *pEmu);
+
+// Spinlock om te voorkomen dat de actieve toetsenbord-core en de hardware-core
+// exact gelijktijdig de fysieke GPIO-pinnen aansturen
+static CSpinLock s_GpioBusLock;
+#endif
+
 #define RR_bit_set(flag) ((m_RR_enables & (flag)) != 0)
 extern CWelcomeAnimation g_WelcomeAnim;
 #ifdef debugger
@@ -437,8 +465,6 @@ const unsigned char Invader[4886] = {
     0x20, 0xC0, 0x30, 0xB0, 0x00, 0x62, 0x00, 0x00, 0x50, 0x50, 0x40, 0x82,
     0x22, 0x00};
 #endif
-static void BusWriteCycle(uint16_t addr, uint8_t val);
-static uint8_t BusReadCycle(uint16_t addr);
 
 void HandleWifiConfigWrite(u8 val)
 {
@@ -533,28 +559,9 @@ void CAtomEmulator::SetViaPortBInputs(uint8_t inputs)
 // Forward GPIO helper prototypes (defined only if USE_HW_GPIO is enabled)
 // Manually control hardware GPIO usage here. Edit the value below to 1 to
 // enable real GPIO access, or 0 to use full emulation.
-#define USE_HW_GPIO 1
 
 #if USE_HW_GPIO
-#include <circle/bcm2835.h>
-#include <circle/memio.h>
 
-#define PIN_PHI2 4
-#define PIN_RW 12
-// Register offsets ten opzichte van ARM_GPIO_GPFSEL0
-#define GPIO_GPFSEL0 ARM_GPIO_GPFSEL0
-#define GPIO_GPFSEL1 (ARM_GPIO_GPFSEL0 + 0x04)
-#define GPIO_GPFSEL2 (ARM_GPIO_GPFSEL0 + 0x08)
-
-static void GpioInitPins(void);
-static void GpioSetAddress(uint16_t addr);
-static void GpioSetA15(int v);
-static void GpioSetRW(int v);
-static void GpioSetDataDirectionOut(void);
-static void GpioSetDataDirectionIn(void);
-static void GpioSetData(uint8_t val);
-static uint8_t GpioReadData(void);
-static void GpioSyncControlInputs(class CAtomEmulator *pEmu);
 #endif
 
 // Constructor met exact matchende declaratievolgorde uit atomemulator.h
@@ -652,6 +659,10 @@ bool CAtomEmulator::LoadROM(const char *pPath, int Size, int Offset)
     CLogger::Get()->Write("LoadROM", LogError, "Cannot open ROM '%s' (FatFs=%d)", fullPath, (int)res);
     return false;
   }
+  else
+  {
+    CLogger::Get()->Write("LoadROM", LogError, "Can open ROM '%s' (FatFs=%d)", fullPath, (int)res);
+  }
 
   UINT bytesRead = 0;
   res = f_read(&File, &m_pRom[Offset], Size, &bytesRead);
@@ -699,7 +710,7 @@ bool CAtomEmulator::LoadROMs()
   ok &= LoadROM("roms/afloat.rom", ROM_SIZE_ATOM, ROM_OFS_AFLOAT);
   ok &= LoadROM("roms/abasic.rom", ROM_SIZE_ATOM, ROM_OFS_ABASIC);
   ok &= LoadROM("roms/axr1.rom", ROM_SIZE_ATOM, ROM_OFS_UTILITY);
-  ok &= LoadROM("roms/ramrom.rom", RAM_ROM_SIZE, ROM_OFS_RAMROM);
+  ok &= LoadROM("roms/ramrom_b5.rom", RAM_ROM_SIZE, ROM_OFS_RAMROM);
   /*
   Geheugenadres:   Hex-dump:     Assembler-instructie:
 $FF73            A9 0A         LDA #$0A       ; Laad waarde #0A (LineFeed)
@@ -785,19 +796,33 @@ bool CAtomEmulator::Initialize(unsigned nCoreId)
   m_Debugger.SetEmulator(this);
   m_Debugger.SetDebug(false);
 #endif
+if (nCoreId > 0)
+  {
+    CTimer::Get()->SimpleMsDelay(nCoreId * 50);
+  }
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u: Initialize() start", nCoreId);
 
   InitKeymap();
+  CLogger::Get()->Write("emulator", LogDebug, "Core %u: InitKeymap completed", nCoreId);
   InitMem();
+  CLogger::Get()->Write("emulator", LogDebug, "Core %u: InitMem completed", nCoreId);
 
 #if USE_HW_GPIO
-  GpioInitPins();
+  if (nCoreId == 0)
+  {
+    CLogger::Get()->Write("emulator", LogNotice, "Core %u: Initializing GPIO pins", nCoreId);
+    GpioInitPins();
+    CLogger::Get()->Write("emulator", LogNotice, "Core %u: GPIO init done", nCoreId);
+  }
 #endif
 
+  CLogger::Get()->Write("emulator", LogDebug, "Core %u: Loading ROMs...", nCoreId);
   if (!LoadROMs())
   {
     CLogger::Get()->Write("emulator", LogError, "Core %u: ROM set incomplete", nCoreId);
     return false;
   }
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u: ROMs loaded successfully", nCoreId);
 
   m_ramrom_enable = true;
   m_main_ramflag = 5;
@@ -810,10 +835,14 @@ bool CAtomEmulator::Initialize(unsigned nCoreId)
   m_Mmc.SetEmulator(this);
   CLogger::Get()->Write("emulator", LogNotice, "Core %u gekoppeld aan AtomMMC map: %s", nCoreId, s_CoreFolderNames[nCoreId]);
   m_Mmc.Initialize(s_CoreFolderNames[nCoreId]);
+  CLogger::Get()->Write("emulator", LogDebug, "Core %u: MMC initialized", nCoreId);
   m_Pia.Initialize();
+  CLogger::Get()->Write("emulator", LogDebug, "Core %u: PIA initialized", nCoreId);
   Reset();
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u: Reset completed", nCoreId);
   m_bInitialized = true;
 
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u: Initialize() done", nCoreId);
   return true;
 }
 
@@ -840,12 +869,154 @@ int CAtomEmulator::RamEnabled(uint16_t addr)
   return ((addr < 0x400) || ((addr >= 0x0400) && (addr < 0x0A00) && (m_main_ramflag > 3)) || ((addr >= 0x0B00) && (addr < 0x2000) && (m_main_ramflag > 3)) || ((addr >= 0x0A00) && (addr < 0x0B00) && (m_main_ramflag > 4)) || ((addr >= 0x2800) && (addr < 0x3C00) && (m_main_ramflag > 0)) || ((addr >= 0x2000) && (addr < 0x2800) && (m_main_ramflag > 1)) || ((addr >= 0x3C00) && (addr < 0x4000) && (m_main_ramflag > 1)) || ((addr >= 0x4000) && (addr < 0x8000) && (m_main_ramflag > 2)) || m_ramrom_enable);
 }
 
-static inline bool IsExternalBusAddress(uint16_t addr)
+#if USE_HW_GPIO
+// Globale eigenaar van de exclusieve hardware (255 = vrij, 0..3 = Core ID)
+volatile unsigned nHardware = 255;
+
+// Houdt per core bij of deze een BREAK/Reset heeft gehad en dus gerechtigd is om te claimen
+static volatile bool s_bCanClaimHardware[4] = {true, true, true, true};
+
+// Exclusieve Hardware Range (Zonder $B000-$B003 voor de PIA en zonder $B100-$B4FF voor Shared RAM)
+// Pas deze range gerust aan naar het specifieke adres van jouw hardware (bijv. $B800-$BFE0 voor de VIA)
+static inline bool IsExclusiveHwAddress(uint16_t addr)
 {
-  // Pas dit aan naar de gewenste adressen voor je externe hardware:
-  // Blok 0 ($0000..$0FFF) of I/O / Blok B ($B000..$BFFF)
-  return (((addr >= 0xB000 && addr <= 0xB4FF) || (addr >= 0xB800 && addr <= 0xbFE0)));
+  return ((addr >= 0xB004 && addr <= 0xB0FF) || (addr >= 0xB800 && addr <= 0xBFE0));
 }
+
+// Probeert de hardware te claimen als deze vrij is (255) EN deze core na een Break mag claimen
+static bool TryAccessExclusiveHardware(unsigned coreId)
+{
+  unsigned currentOwner = __atomic_load_n(&nHardware, __ATOMIC_ACQUIRE);
+
+  if (currentOwner == coreId)
+  {
+    return true; // Deze core heeft de claim al
+  }
+
+  if (currentOwner == 255 && s_bCanClaimHardware[coreId])
+  {
+    unsigned expected = 255;
+    if (__atomic_compare_exchange_n(&nHardware, &expected, coreId, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    {
+      // Zodra één core claimt, moeten andere cores eerst een Break doen nadat hij weer vrijkomt
+      for (int i = 0; i < 4; i++)
+      {
+        if ((unsigned)i != coreId)
+          s_bCanClaimHardware[i] = false;
+      }
+      CLogger::Get()->Write("HWClaim", LogNotice, "Core %u heeft de fysieke hardware geclaimd!", coreId);
+      return true;
+    }
+  }
+
+  return false; // Niet beschikbaar voor deze core -> val terug op emulatie
+}
+
+/*
+Waarom deze volgorde bij de afbouw na de Hold Time belangrijk is:
+Na de neergaande flank van $\Phi2$ blijven Data, Adres en R/W eerst
+gegarandeerd $>30\text{ ns}$ ongewijzigd staan.
+Daarna gaat eerst de databus op input (GpioSetDataDirectionIn()),
+gevolgd door R/W naar Hoog (Read) en pas als laatste het adres naar $0000.
+Daarmee voorkom je dat de 6522 tijdens het omschakelen van R/W heel kort
+denkt dat er een Read op het actieve adres plaatsvindt en zijn buffers
+opent terwijl de Pi nog data uitstuurt.
+*/
+
+static uint8_t BusReadCycle(uint16_t addr)
+{
+  s_GpioBusLock.Acquire();
+
+  // 1. Wacht op een verse neergaande flank van Phi2 (start van de 500 ns lage fase)
+  while (!(read32(ARM_GPIO_GPLEV0) & (1 << PIN_PHI2)))
+  {
+  }
+  while ((read32(ARM_GPIO_GPLEV0) & (1 << PIN_PHI2)))
+  {
+  }
+
+  // --- FASE 1: Phi2 is net LAAG geworden (~500 ns de tijd) ---
+  write32(ARM_GPIO_GPSET0, (1 << PIN_RW)); // R/W = Hoog (Read)
+  GpioSetDataDirectionIn();                // Databus = Input
+  GpioSetAddress(addr);                    // Zet het hardware-adres op de bus
+
+  // 2. Wacht tot Phi2 HOOG wordt
+  while (!(read32(ARM_GPIO_GPLEV0) & (1 << PIN_PHI2)))
+  {
+  }
+
+  // --- FASE 2: Phi2 is HOOG (~500 ns) ---
+  // Wacht ~350-400 ns zodat de 6522 de data stabiel op de bus heeft staan
+  for (volatile int i = 0; i < 100; i++)
+  {
+    asm volatile("nop");
+  }
+
+  // Lees D0..D7 in terwijl Phi2 nog hoog is (vóór de neergaande flank)
+  uint8_t data = GpioReadData();
+
+  // 3. Wacht op de neergaande flank van Phi2 (einde actieve cyclus)
+  while (read32(ARM_GPIO_GPLEV0) & (1 << PIN_PHI2))
+  {
+  }
+
+  // --- HOLD TIME (> 30 ns) ---
+  // Houd adres en R/W nog minimaal 30-50 ns stabiel nadat Phi2 laag is geworden
+  for (volatile int i = 0; i < 15; i++)
+  {
+    asm volatile("nop");
+  }
+
+  // --- VEILIGE RUSTSTAND ---
+  GpioSetAddress(0x0000);
+
+  s_GpioBusLock.Release();
+  return data;
+}
+
+static void BusWriteCycle(uint16_t addr, uint8_t val)
+{
+  s_GpioBusLock.Acquire();
+
+  // 1. Synchroniseer op de neergaande flank van Phi2 (start van de 500 ns lage fase)
+  while (!(read32(ARM_GPIO_GPLEV0) & (1 << PIN_PHI2)))
+  {
+  }
+  while ((read32(ARM_GPIO_GPLEV0) & (1 << PIN_PHI2)))
+  {
+  }
+
+  // --- FASE 1: Phi2 is net LAAG geworden ---
+  write32(ARM_GPIO_GPCLR0, (1 << PIN_RW)); // R/W = Laag (Write)
+  GpioSetAddress(addr);                    // Adres op de bus
+  GpioSetDataDirectionOut();               // Databus = Output
+  GpioSetData(val);                        // Waarde op D0..D7
+
+  // 2. Wacht tot Phi2 HOOG wordt
+  while (!(read32(ARM_GPIO_GPLEV0) & (1 << PIN_PHI2)))
+  {
+  }
+
+  // 3. Wacht op de neergaande flank van Phi2 (hier klokt de hardware de data in)
+  while (read32(ARM_GPIO_GPLEV0) & (1 << PIN_PHI2))
+  {
+  }
+
+  // --- HOLD TIME (> 30 ns) ---
+  // Houd Data, Adres en R/W minimaal 30-50 ns stabiel op de bus ná de neergaande flank!
+  for (volatile int i = 0; i < 15; i++)
+  {
+    asm volatile("nop");
+  }
+
+  // --- VEILIGE RUSTSTAND (Phi2 is nu ~50 ns LAAG, nog ~450 ns over) ---
+  GpioSetDataDirectionIn();                // 1. Databus hoogohmig
+  write32(ARM_GPIO_GPSET0, (1 << PIN_RW)); // 2. R/W terug naar Read (1)
+  GpioSetAddress(0x0000);                  // 3. Adresbus op $0000 (deselecteer IO)
+
+  s_GpioBusLock.Release();
+}
+#endif
 
 uint8_t CAtomEmulator::ReadMem(uint16_t addr)
 {
@@ -857,15 +1028,16 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
   // Sample externe inputs (Reset knop, NMI, IRQ)
   GpioSyncControlInputs(this);
 
-  // Als dit adres extern op de bus afgehandeld moet worden:
-  if (IsExternalBusAddress(addr))
+  // Als dit adres in de exclusieve hardware range valt én deze core heeft/krijgt de claim:
+  if (IsExclusiveHwAddress(addr) && TryAccessExclusiveHardware(m_nCoreId))
   {
     val = BusReadCycle(addr);
-#ifdef debugger
-    m_Debugger.DebugRead(addr, val);
-#endif
+
     return val;
   }
+#endif
+#ifdef debugger
+    m_Debugger.DebugRead(addr, val);
 #endif
 
   if (m_pc == addr)
@@ -873,10 +1045,10 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
   else
     m_readc[addr] = 31;
 
-  // 1. Shared pages tussen cores ($B100..$B4FF)
-  if (addr >= 0xB100 && addr <= 0xB4FF)
+  // 1. Shared pages tussen cores ($0400..$07FF)
+  if (addr >= 0x0400 && addr <= 0x07FF)
   {
-    val = __atomic_load_n(&g_SharedAtomPages[addr - 0xB100], __ATOMIC_ACQUIRE);
+    val = __atomic_load_n(&g_SharedAtomPages[addr - 0x0400], __ATOMIC_ACQUIRE);
 #ifdef debugger
     m_Debugger.DebugRead(addr, val);
 #endif
@@ -919,7 +1091,7 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
     if (m_snow && m_cycles >= 0 && m_cycles < 32)
       m_fetcheddat[31 - m_cycles] = m_pRam[addr];
 
-    val = m_pRam[addr]; // Gewoon altijd lezen uit m_pRam
+    val = (addr < m_vid_top) ? m_pRam[addr] : addrh;
   }
   // 6. Utility ROM / RAMROM bank ($A000..$AFFF)
   else if (i <= 0xAC00)
@@ -934,9 +1106,9 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
     {
       // Bit 7 is Active-LOW: 0 tijdens VBLANK/Sync, 1 tijdens actief beeld
       if (IsFieldSyncActive())
-        val &= ~0x80; // Maak bit 7 LAAG (0)
+        val &= ~0x80;
       else
-        val |= 0x80; // Maak bit 7 HOOG (1)
+        val |= 0x80;
 
       // Bit 3 (PB3 / CSS): Status uitlezen
       if (m_nCss)
@@ -945,7 +1117,7 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
         val &= ~0x08;
     }
   }
-  else if (i == 0xB500) // MMC op het gehele $B500-$B8FF blok
+  else if ((addr & 0xFF00) == 0xB500) // AtomMMC op page $B5xx
   {
     val = m_Mmc.Read(addr & 0x0F);
   }
@@ -1099,22 +1271,22 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
 #endif
   m_writec[addr] = 31;
 
-  // 1. Gedeeld geheugen tussen cores ($B100 - $B4FF)
-  if (addr >= 0xB100 && addr <= 0xB4FF)
+  // 1. Gedeeld geheugen tussen cores ($0400 - $07FF)
+  if (addr >= 0x0400 && addr <= 0x07FF)
   {
-    uint8_t page = (uint8_t)((addr >> 8) - 0xB1);
+    uint8_t page = (addr >> 8) & 0x03;
 
     // Alleen de eigenaar-core mag naar zijn eigen pagina schrijven
     if (m_nCoreId == page)
     {
-      __atomic_store_n(&g_SharedAtomPages[addr - 0xB100], val, __ATOMIC_RELEASE);
+      __atomic_store_n(&g_SharedAtomPages[addr - 0x0400], val, __ATOMIC_RELEASE);
     }
     return;
   }
 
 #if USE_HW_GPIO
-  // Exclusieve afhandeling: externe bus aansturen en direct retourneren
-  if (IsExternalBusAddress(addr))
+  // Exclusieve hardware afhandeling: alleen als deze core de claim heeft of krijgt
+  if (IsExclusiveHwAddress(addr) && TryAccessExclusiveHardware(m_nCoreId))
   {
     BusWriteCycle(addr, val);
     return;
@@ -1167,9 +1339,6 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
     if (m_snow && m_cycles >= 0 && m_cycles < 32)
       m_fetcheddat[31 - m_cycles] = val;
 
-    // Altijd schrijven naar RAM:
-    m_pRam[addr] = val;
-
     if (addr < m_vid_top)
     {
       m_pRam[addr] = val;
@@ -1193,6 +1362,38 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
   // 7. PIA 8255 ($B000 - $B3FF)
   if (i == 0xB000)
   {
+    if (addr == 0xB000)
+    {
+      // 7. PIA 8255 ($B000 - $B3FF)
+      m_Pia.Write(addr, val);
+      m_nGfxMode = m_Pia.GetGfxMode();
+      return;
+    }
+    //  static uint8_t s_nLastB000Written = 0xFF;
+    //
+    //  // Alleen actie ondernemen als er daadwerkelijk een bit veranderd is
+    //  if (val != s_nLastB000Written)
+    //  {
+    //    uint8_t changedBits = val ^ s_nLastB000Written;
+    //
+    //    // Wijziging op de hoge 4 bits (intern)
+    //    if (changedBits & 0xF0)
+    //    {
+    //      m_Pia.Write(addr, val);
+    //      m_nGfxMode = m_Pia.GetGfxMode();
+    //    }
+    //
+    //    // #if USE_HW_GPIO
+    //    //         // Wijziging op de lage 4 bits (externe hardware)
+    //    //         if (changedBits & 0x0F)
+    //    //         {
+    //    //           BusWriteCycle(0xB000, val & 0x0F);
+    //    //         }
+    //    // #endif
+    //    s_nLastB000Written = val;
+    //  }
+    //    return;
+
     uint8_t oldCss = m_nCss;
 
     if ((addr & 0x03) == 0x02)
@@ -1229,9 +1430,8 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
     }
     return;
   }
-
-  // 8. AtomMMC Registers ($B500 - $B8FF)
-  if (i == 0xB500)
+  // 8. AtomMMC Registers ($B500 - $B50F)
+  if ((addr & 0xFF00) == 0xB500)
   {
     if ((addr & 0xFFF0) == 0xB500)
     {
@@ -1314,16 +1514,42 @@ inline uint16_t CAtomEmulator::GetSW()
 
 void CAtomEmulator::Reset()
 {
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u: Reset() gestart", m_nCoreId);
+
+#if USE_HW_GPIO
+  unsigned currentOwner = __atomic_load_n(&nHardware, __ATOMIC_ACQUIRE);
+  if (currentOwner == m_nCoreId)
+  {
+    __atomic_store_n(&nHardware, 255, __ATOMIC_RELEASE);
+    CLogger::Get()->Write("HWClaim", LogNotice, "Core %u gaf hardware vrij bij Reset (nHardware=255)", m_nCoreId);
+  }
+  s_bCanClaimHardware[m_nCoreId] = true;
+#endif
+
   m_Via.Reset();
   m_Pia.Reset();
   m_Mmc.Reset();
-  m_nGfxMode = 0; // <--- Zorg dat de emulator hier netjes op tekst begint
+  m_nGfxMode = 0;
   m_nCss = 0;
   ResetROM();
-  m_pc = ReadMem(0xFFFC) | (ReadMem(0xFFFD) << 8);
+
+  // Lees resetvector uit $FFFC / $FFFD
+  uint8_t lo = ReadMem(0xFFFC);
+  uint8_t hi = ReadMem(0xFFFD);
+  m_pc = lo | (hi << 8);
+
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u: Reset vector gelezen -> $%02X%02X -> PC = $%04X", 
+                        m_nCoreId, (unsigned)hi, (unsigned)lo, (unsigned)m_pc);
+
   m_p.i = 1;
-  m_s = 0xFF; // Stack pointer netjes gereset
+  m_s = 0xFF;
   m_nmi = m_oldnmi = m_nmilock = 0;
+  m_nExternalIrq = 0;
+
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u: Reset() voltooid (S=%02X, I=%u)", m_nCoreId, m_s, m_p.i);
+// Debug: Voer de eerste paar instructies vanaf PC=$FF3F direct uit of log ze
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u gestart op PC=$%04X, Eerste opcode = $%02X", 
+                        m_nCoreId, (unsigned)m_pc, (unsigned)ReadMem(m_pc));
 }
 
 void CAtomEmulator::PollTime(int c)
@@ -1350,8 +1576,8 @@ void CAtomEmulator::PollTime(int c)
       m_Via.UpdateTimers(1);
     }
 
-    // Update interrupt line immediately when pending
-    m_interrupt = m_Via.IsInterruptPending() ? 1 : 0;
+    // Update interrupt line: actief als OF de geëmuleerde VIA OF de fysieke GPIO 18 een IRQ geeft!
+    m_interrupt = (m_Via.IsInterruptPending() || m_nExternalIrq) ? 1 : 0;
   }
 }
 
@@ -3226,11 +3452,6 @@ void CAtomEmulator::Exec6502(int linenum, int cpl)
 
 // -----------------------------------------------------------------------------
 // GPIO implementation (only compiled when USE_HW_GPIO == 1)
-// -----------------------------------------------------------------------------
-#ifndef USE_HW_GPIO
-#define USE_HW_GPIO 1
-#endif
-
 #if USE_HW_GPIO
 
 // Bitmask van alle adreslijnen op de GPIO-bus:
@@ -3242,18 +3463,29 @@ static const uint32_t ADDR_PIN_MASK =
 
 static void GpioInitPins(void)
 {
-  // 1. Ruststand: R/W (GPIO 12) = Hoog (Read), RST (GPIO 19) = Laag (Reset extern)
+  // 1. Ruststand: R/W (GPIO 12) = Hoog (Read), RST (GPIO 19) = Laag, Adres = $0000 (veilig adres)
   write32(ARM_GPIO_GPSET0, (1 << 12));
-  write32(ARM_GPIO_GPCLR0, (1 << 19));
+  write32(ARM_GPIO_GPCLR0, (1 << 19) | ADDR_PIN_MASK);
 
-  // 2. Functieselectie GPFSEL0 (GPIO 0 t/m 9 als Output, GPIO 4 = Out/Phi2)
-  // 001 voor pinnen 0 t/m 3 en 5 t/m 9. GPIO 4 op Output (001):
+  // 2. Functieselectie GPFSEL0:
+  // GPIO 0..3 en 5..9 als Output (001). GPIO 4 als ALT0 (100 = GPCLK0)!
   uint32_t fsel0 = 0;
   for (int i = 0; i < 10; ++i)
   {
-    fsel0 |= (1 << (i * 3));
+    if (i == PIN_PHI2)
+      fsel0 |= (4 << (i * 3)); // 4 (binary 100) = ALT0 (GPCLK0) op GPIO 4
+    else
+      fsel0 |= (1 << (i * 3)); // 1 (binary 001) = Output
   }
   write32(GPIO_GPFSEL0, fsel0);
+
+  // Start de 1 MHz hardware klok op GPIO 4 (GPCLK0)
+  write32(ARM_CM_GP0CTL, ARM_CM_PASSWD | (1 << 5)); // KILL bit
+  while (read32(ARM_CM_GP0CTL) & (1 << 7))
+  {
+  } // Wacht tot niet meer BUSY
+  write32(ARM_CM_GP0DIV, ARM_CM_PASSWD | (19 << 12) | 819);        // 19.2 MHz / 19.2 = 1 MHz
+  write32(ARM_CM_GP0CTL, ARM_CM_PASSWD | (1 << 9) | (1 << 4) | 1); // Start klok
 
   // 3. Functieselectie GPFSEL1 (GPIO 10 t/m 19)
   // Out (001): GPIO 10 (A10), 11 (A11), 12 (R/W), 13 (A4), 14 (A15), 19 (RST)
@@ -3343,117 +3575,34 @@ static inline uint8_t GpioReadData(void)
   return (uint8_t)((read32(ARM_GPIO_GPLEV0) >> 20) & 0xFF);
 }
 
-// -----------------------------------------------------------------------------
-// Externe Bus Leescyclus gesynchroniseerd met de 1 MHz Hardware System Timer
-// -----------------------------------------------------------------------------
-static uint8_t BusReadCycle(uint16_t addr)
-{
-  // Leg het startmoment vast op de 1 MHz BCM Hardware Timer
-  uint32_t tStart = read32(ARM_SYSTIMER_CLO);
-
-  // --- FASE 1: Phi2 = LAAG (~500 ns) ---
-  write32(ARM_GPIO_GPCLR0, (1 << PIN_PHI2)); // Phi2 LAAG
-  write32(ARM_GPIO_GPSET0, (1 << PIN_RW));   // R/W = Hoog (Read)
-  GpioSetDataDirectionIn();                  // Databus = Input
-  GpioSetAddress(addr);                      // Adreslijnen aansturen
-
-  // Wacht tot de halve microseconde-grens voor adresdecodering (~500 ns)
-  for (volatile int i = 0; i < 150; i++)
-  {
-    asm volatile("nop");
-  }
-
-  // --- FASE 2: Phi2 = HOOG (~500 ns) ---
-  write32(ARM_GPIO_GPSET0, (1 << PIN_PHI2)); // Phi2 HOOG
-
-  // Wacht tot data stabiel op de bus staat
-  for (volatile int i = 0; i < 120; i++)
-  {
-    asm volatile("nop");
-  }
-
-  // Data inlezen van D0..D7
-  uint8_t data = GpioReadData();
-
-  // --- AFRONDING ---
-  // Phi2 weer omlaag trekken
-  write32(ARM_GPIO_GPCLR0, (1 << PIN_PHI2));
-
-  // Wacht tot de 1 MHz hardware timer exact 1 tick verder is
-  while ((uint32_t)(read32(ARM_SYSTIMER_CLO) - tStart) < 1)
-  {
-  }
-
-  return data;
-}
-
-// -----------------------------------------------------------------------------
-// Externe Bus Schrijfcyclus gesynchroniseerd met de 1 MHz Hardware System Timer
-// -----------------------------------------------------------------------------
-static void BusWriteCycle(uint16_t addr, uint8_t val)
-{
-  // 1. Leg startmoment vast via 1 MHz BCM Hardware Timer
-  uint32_t tStart = read32(ARM_SYSTIMER_CLO);
-
-  // --- FASE 1: Phi2 = LAAG (~500 ns) ---
-  write32(ARM_GPIO_GPCLR0, (1 << PIN_PHI2)); // Phi2 LAAG
-  write32(ARM_GPIO_GPCLR0, (1 << PIN_RW));   // R/W = Laag (Write)
-  GpioSetAddress(addr);                      // Adres op de bus
-  GpioSetDataDirectionOut();                 // Databus = Output
-  GpioSetData(val);                          // Waarde op D0..D7
-
-  // Wacht tot adres en data stabiel staan (~500 ns)
-  for (volatile int i = 0; i < 150; i++)
-  {
-    asm volatile("nop");
-  }
-
-  // --- FASE 2: Phi2 = HOOG (~500 ns) ---
-  write32(ARM_GPIO_GPSET0, (1 << PIN_PHI2)); // Phi2 HOOG
-
-  // Wacht actieve kloktijd af
-  for (volatile int i = 0; i < 120; i++)
-  {
-    asm volatile("nop");
-  }
-
-  // --- AFRONDING ---
-  // 1. Neergaande flank: externe chip slaat data op
-  write32(ARM_GPIO_GPCLR0, (1 << PIN_PHI2));
-
-  // 2. Eerst databus hoogohmig maken om busconflicten (shoot-through) te voorkomen
-  GpioSetDataDirectionIn();
-
-  // 3. Pas daarna R/W terugzetten naar ruststand (Read = 1)
-  write32(ARM_GPIO_GPSET0, (1 << PIN_RW));
-
-  // Wacht tot de 1 MHz hardware timer exact 1 tick verder is
-  while ((uint32_t)(read32(ARM_SYSTIMER_CLO) - tStart) < 1)
-  {
-  }
-}
-
 static void GpioSyncControlInputs(CAtomEmulator *pEmu)
 {
+  unsigned coreId = pEmu->GetCoreID(); // Zorg dat inline unsigned GetCoreId() const { return m_nCoreId; } in atomemulator.h staat
+  unsigned hwOwner = __atomic_load_n(&nHardware, __ATOMIC_ACQUIRE);
   uint32_t levels = read32(ARM_GPIO_GPLEV0);
 
-  // Flankdetectie voor Man Reset (GPIO 16) - active low (1 = hoog/rust, 0 = ingedrukt)
-  static int s_nLastManReset = 1;
-  int currentReset = (levels & (1 << 16)) ? 1 : 0;
-
-  if (s_nLastManReset == 1 && currentReset == 0)
+  // 1. Handmatige Reset op GPIO 16 geldt voor de momenteel actieve core
+  if (coreId == CAtomRunner::m_nActiveCore)
   {
-    pEmu->Reset();
+    static int s_nLastManReset = 1;
+    int currentReset = (levels & (1 << 16)) ? 1 : 0;
+
+    if (s_nLastManReset == 1 && currentReset == 0)
+    {
+      pEmu->Reset(); // Roept Reset() aan, wat ook direct nHardware vrijgeeft als deze core eigenaar was
+    }
+    s_nLastManReset = currentReset;
   }
-  s_nLastManReset = currentReset;
 
-  // /NMI (GPIO 17) - active low
-  pEmu->SetNmi((!(levels & (1 << 17))) ? 1 : 0);
-
-  // /IRQ (GPIO 18) - active low
-  if (!(levels & (1 << 18)))
+  // 2. Externe /NMI (GPIO 17) en /IRQ (GPIO 18) gaan ALLEEN naar de core die de hardware geclaimd heeft
+  if (hwOwner == coreId)
   {
-    pEmu->SetExternalIrq(1);
+    pEmu->SetNmi((!(levels & (1 << 17))) ? 1 : 0);
+    pEmu->SetExternalIrq((!(levels & (1 << 18))) ? 1 : 0);
+  }
+  else
+  {
+    pEmu->SetExternalIrq(0);
   }
 }
 

@@ -10,6 +10,74 @@
 const char *const s_CoreFolderNames[4] = {
     "SD:/Gera/", "SD:/Rola/", "SD:/Kevo/", "SD:/Towa/"};
 
+    /*
+Rom gepatched op gebruik van MMC op page #B5XX ipv #B400
+Offset 0x0007C1: STA $B403 -> STA $B503
+Offset 0x0007D1: STA $B403 -> STA $B503
+Offset 0x0007EE: LDA $B402 -> LDA $B502
+Offset 0x000821: LDA $B402 -> LDA $B502
+Offset 0x000834: STA $B400 -> STA $B500
+Offset 0x00083E: LDA $B400 -> LDA $B500
+Offset 0x00085D: LDA $B402 -> LDA $B502
+Offset 0x000A16: LDA $B402 -> LDA $B502
+Offset 0x000A24: LDA $B402 -> LDA $B502
+Offset 0x000A37: STA $B403 -> STA $B503
+Offset 0x000A40: STA $B403 -> STA $B503
+Offset 0x000A49: STA $B403 -> STA $B503
+Offset 0x000A52: STA $B403 -> STA $B503
+Offset 0x000A5B: STA $B403 -> STA $B503
+Offset 0x000A65: STA $B400 -> STA $B500
+Offset 0x000A6F: LDA $B400 -> LDA $B500
+Offset 0x000A82: STA $B403 -> STA $B503
+Offset 0x000A9C: STA $B403 -> STA $B503
+Offset 0x000AB3: STA $B403 -> STA $B503
+Offset 0x000ABC: STA $B403 -> STA $B503
+Offset 0x000AC5: STA $B403 -> STA $B503
+Offset 0x000ACE: STA $B403 -> STA $B503
+Offset 0x000AD7: STA $B403 -> STA $B503
+Offset 0x000AE1: STA $B400 -> STA $B500
+Offset 0x000AEB: LDA $B400 -> LDA $B500
+Offset 0x000AF9: STA $B403 -> STA $B503
+Offset 0x000B0A: STA $B403 -> STA $B503
+Offset 0x000B1C: STA $B401 -> STA $B501
+Offset 0x000B2B: STA $B401 -> STA $B501
+Offset 0x000B34: STA $B400 -> STA $B500
+Offset 0x000B3E: LDA $B400 -> LDA $B500
+Offset 0x000B44: STA $B400 -> STA $B500
+Offset 0x000B4E: LDA $B400 -> LDA $B500
+Offset 0x000B53: STA $B403 -> STA $B503
+Offset 0x000B7A: STA $B400 -> STA $B500
+Offset 0x000B81: LDA $B400 -> LDA $B500
+Offset 0x000B88: LDA $B400 -> LDA $B500
+Offset 0x000B8E: STA $B400 -> STA $B500
+Offset 0x000B9B: STA $B400 -> STA $B500
+Offset 0x000BE7: STA $B400 -> STA $B500
+Offset 0x000BF5: LDA $B400 -> LDA $B500
+Offset 0x0125FE: STA $B400 -> STA $B500
+Offset 0x012604: STA $B401 -> STA $B501
+Offset 0x01260A: STA $B403 -> STA $B503
+Offset 0x012613: LDA $B402 -> LDA $B502
+Offset 0x012629: LDA $B400 -> LDA $B500
+Offset 0x012637: LDA $B400 -> LDA $B500
+Offset 0x019137: LDA $B402 -> LDA $B502
+Offset 0x01943C: STA $B400 -> STA $B500
+Offset 0x019446: LDA $B400 -> LDA $B500
+Offset 0x01944E: STA $B400 -> STA $B500
+Offset 0x019456: STA $B400 -> STA $B500
+Offset 0x019462: LDA $B402 -> LDA $B502
+Offset 0x019470: LDA $B402 -> LDA $B502
+Offset 0x019491: STA $B400 -> STA $B500
+Offset 0x019497: LDA $B400 -> LDA $B500
+Offset 0x01949B: STA $B401 -> STA $B501
+Offset 0x0194A3: STA $B400 -> STA $B500
+Offset 0x0196C9: STA $B403 -> STA $B503
+Offset 0x0196D6: STA $B403 -> STA $B503
+Offset 0x01972F: STA $B401 -> STA $B501
+Offset 0x019742: LDA $B402 -> LDA $B502
+Offset 0x01978B: STA $B403 -> STA $B503
+Offset 0x019793: STA $B401 -> STA $B501
+    */
+
 // ---------------------------------------------------------------------------
 // Hardware Register & Command Definitions
 // ---------------------------------------------------------------------------
