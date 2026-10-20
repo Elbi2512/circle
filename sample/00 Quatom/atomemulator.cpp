@@ -587,7 +587,7 @@ CAtomEmulator::CAtomEmulator()
       m_RR_bankreg(0), m_RR_enables(0), m_RR_jumpers(0),
       m_ramrom_enable(1), m_main_ramflag(5),
       m_nGfxMode(0), m_nCss(0), m_nRtcIndex(0),
-      m_debugon(1), m_snow(0), m_vid_top(0x9C00), m_sndatomsid(0),
+      m_debugon(1), m_snow(0), m_vid_top(0xA000), m_sndatomsid(0),
       m_bVRAMChanged(true), m_bFullRedrawNeeded(true)
 {
   memset(&m_p, 0, sizeof(m_p));
@@ -1045,10 +1045,10 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
   else
     m_readc[addr] = 31;
 
-  // 1. Shared pages tussen cores ($0400..$07FF)
-  if (addr >= 0x0400 && addr <= 0x07FF)
+  // 1. Shared pages tussen cores ($B100..$B4FF): page $B1+n is van core n
+  if (addr >= 0xB100 && addr <= 0xB4FF)
   {
-    val = __atomic_load_n(&g_SharedAtomPages[addr - 0x0400], __ATOMIC_ACQUIRE);
+    val = __atomic_load_n(&g_SharedAtomPages[addr - 0xB100], __ATOMIC_ACQUIRE);
 #ifdef debugger
     m_Debugger.DebugRead(addr, val);
 #endif
@@ -1271,15 +1271,15 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
 #endif
   m_writec[addr] = 31;
 
-  // 1. Gedeeld geheugen tussen cores ($0400 - $07FF)
-  if (addr >= 0x0400 && addr <= 0x07FF)
+  // 1. Gedeeld geheugen tussen cores ($B100 - $B4FF)
+  if (addr >= 0xB100 && addr <= 0xB4FF)
   {
-    uint8_t page = (addr >> 8) & 0x03;
+    uint8_t page = (uint8_t)((addr >> 8) - 0xB1);
 
     // Alleen de eigenaar-core mag naar zijn eigen pagina schrijven
     if (m_nCoreId == page)
     {
-      __atomic_store_n(&g_SharedAtomPages[addr - 0x0400], val, __ATOMIC_RELEASE);
+      __atomic_store_n(&g_SharedAtomPages[addr - 0xB100], val, __ATOMIC_RELEASE);
     }
     return;
   }
