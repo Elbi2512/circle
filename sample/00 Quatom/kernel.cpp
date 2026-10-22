@@ -38,7 +38,7 @@ void Setup1MHzHardwareClock(void)
 CKernel *CKernel::s_pThis = nullptr;
 
 CKernel::CKernel(void)
-    : m_FrameBuffer(0, 0, 32),
+    : m_FrameBuffer(1366, 768, 32),
       m_Serial(&m_Interrupt),
       m_Timer(&m_Interrupt),
       m_Logger(m_Options.GetLogLevel(), &m_Timer),
@@ -50,8 +50,8 @@ CKernel::CKernel(void)
       m_WPASupplicant(CONFIG_FILE),
       m_AtomRunner(&m_FrameBuffer, &m_Timer, &m_DeviceNameService, CMemorySystem::Get()),
       m_nWifiStatus(0),
-      m_nWidth(0),
-      m_nHeight(0),
+      m_nWidth(1360),
+      m_nHeight(768),
       m_bJumperPresent(FALSE)
 {
     s_pThis = this;
@@ -86,8 +86,14 @@ boolean CKernel::Initialize(void)
         bOK = m_FrameBuffer.Initialize();
         if (bOK)
         {
-            m_nWidth = m_FrameBuffer.GetWidth();
-            m_nHeight = m_FrameBuffer.GetHeight();
+            m_nWidth = 1360; // m_FrameBuffer.GetWidth();
+            m_nHeight = 768; // m_FrameBuffer.GetHeight();
+            m_Logger.Write(
+                FromKernel,
+                LogNotice,
+                "Display resolution: %u x %u",
+                m_nWidth,
+                m_nHeight);
         }
     }
     if (bOK)
@@ -104,13 +110,13 @@ boolean CKernel::Initialize(void)
             m_Logger.Write(FromKernel, LogError, "Kan SD-kaart niet mounten op %s (FRESULT=%d)!", DRIVE, res);
         }
     }
-// #ifndef USE_HW_GPIO
+    // #ifndef USE_HW_GPIO
     // 4. USB Host Controller
     if (bOK)
     {
         bOK = m_USBHCI.Initialize();
     }
-// #endif
+    // #endif
 
     FILINFO fno;
     if (f_stat(CONFIG_FILE, &fno) == FR_OK) // DRIVE verwijderd!

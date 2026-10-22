@@ -336,7 +336,8 @@ void CPia8255::Write(uint16_t addr, uint8_t val)
   case 2: // $B002 - Port C
     m_PortC = val;
     // PC3 = CSS (Color Set Select)
-    m_nCss = (val & 0x08) ? 1 : 0; // (of 2 : 0, afhankelijk van hoe je videoroutine CSS telt)
+    // ATOMULATOR: CSS wordt als VDG-indexbit 0 of 2 doorgegeven.
+    m_nCss = (val & 0x08) ? 2 : 0;
     break;
 
   case 3: // $B003 - Control Register
@@ -360,7 +361,7 @@ void CPia8255::Write(uint16_t addr, uint8_t val)
       // Als PC3 (CSS) via Set/Reset gemanipuleerd wordt:
       if (bitNum == 3)
       {
-        m_nCss = bitVal ? 1 : 0;
+        m_nCss = bitVal ? 2 : 0; // ATOMULATOR CSS-waarde: 0 of 2
       }
     }
     break;

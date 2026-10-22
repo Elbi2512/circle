@@ -23,6 +23,12 @@
 #endif
 
 #include <string.h> // Voor memset
+
+// Atomulator start standaard in NTSC (262 lijnen, 60 Hz). Definieer
+// ATOM_PAL_TIMING=1 bij het bouwen om PAL (312 lijnen, 50 Hz) te kiezen.
+#ifndef ATOM_PAL_TIMING
+#define ATOM_PAL_TIMING 0
+#endif
 #include <stdlib.h> // Voor rand
 #include <circle/types.h>
 #if USE_HW_GPIO
@@ -569,7 +575,7 @@ CAtomEmulator::CAtomEmulator()
     : m_nCoreId(0),
       m_bInitialized(false),
       m_bTurbo(false),
-      m_bPAL(true),
+      m_bPAL(ATOM_PAL_TIMING != 0),
       m_pKernel(nullptr),
       m_pConsole(nullptr),
       m_pRam(nullptr),
@@ -586,7 +592,10 @@ CAtomEmulator::CAtomEmulator()
       m_cycles(0), m_output(0), m_ins(0), m_lns(0),
       m_RR_bankreg(0), m_RR_enables(0), m_RR_jumpers(0),
       m_ramrom_enable(1), m_main_ramflag(5),
-      m_nGfxMode(0), m_nCss(0), m_nRtcIndex(0),
+      m_nGfxMode(0), m_nCss(0), m_nPaletteTraceFrame(0),
+      m_nLastIrqTraceFrame(0xFFFFFFF8),
+      m_nLastCssWriteTraceFrame(0xFFFFFFF8), m_nLastCssRasterTraceFrame(0xFFFFFFF8),
+      m_nLastRasterCss(0), m_nRtcIndex(0),
       m_debugon(1), m_snow(0), m_vid_top(0xA000), m_sndatomsid(0),
       m_bVRAMChanged(true), m_bFullRedrawNeeded(true)
 {
@@ -796,7 +805,7 @@ bool CAtomEmulator::Initialize(unsigned nCoreId)
   m_Debugger.SetEmulator(this);
   m_Debugger.SetDebug(false);
 #endif
-if (nCoreId > 0)
+  if (nCoreId > 0)
   {
     CTimer::Get()->SimpleMsDelay(nCoreId * 50);
   }
@@ -1037,7 +1046,7 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
   }
 #endif
 #ifdef debugger
-    m_Debugger.DebugRead(addr, val);
+  m_Debugger.DebugRead(addr, val);
 #endif
 
   if (m_pc == addr)
@@ -1124,6 +1133,9 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
   else if (i == 0xB800) // 6522 VIA
   {
     val = m_Via.Read(addr);
+    // IRQ STAP 1: zoals Atomulator updateIFR(), direct na de registeraccess.
+    // Een timer-read kan IFR wissen; wacht niet op een volgende PollTime().
+    m_interrupt = (m_Via.IsInterruptPending() || m_nExternalIrq) ? 1 : 0;
   }
   else if (i == 0xBC00) // RAMROM / SID registers
   {
@@ -1396,24 +1408,25 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
 
     uint8_t oldCss = m_nCss;
 
-    if ((addr & 0x03) == 0x02)
-    {
-      m_nCss = (val & 0x08) ? 1 : 0;
-    }
-    else if ((addr & 0x03) == 0x03 && !(val & 0x80))
-    {
-      uint8_t bitNum = (val >> 1) & 0x07;
-      if (bitNum == 3)
-      {
-        m_nCss = (val & 0x01) ? 1 : 0;
-      }
-    }
-
     m_Pia.Write(addr, val);
     m_nGfxMode = m_Pia.GetGfxMode();
+    // VIDEO CSS: gebruik de PIA-uitgang zelf. Atomulator encodeert CSS als
+    // 0 of 2, wat de MC6847 kleurindex-tabellen als hoge palettebank gebruiken.
+    m_nCss = m_Pia.GetCss();
 
     if (m_nCss != oldCss)
     {
+      // VIDEO CSS TRACE: hoogstens eens per 8 frames loggen, zodat een
+      // scanline-effect de seriële logger niet continu belast.
+      if (m_nPaletteTraceFrame - m_nLastCssWriteTraceFrame >= 8)
+      {
+        CLogger::Get()->Write("VIDEO_CSS", LogNotice,
+                              "PIA write core=%u css=%u mode=%u line=%d cycles=%d T1=%d IFR=%02X IRQ=%d",
+                              m_nCoreId, m_nCss, m_nGfxMode, m_lns, m_totcyc,
+                              m_Via.GetT1C(), m_Via.GetIFR(), m_interrupt);
+        m_nLastCssWriteTraceFrame = m_nPaletteTraceFrame;
+      }
+
       int currentRow = (int)(m_lns / 12);
       if (currentRow < 0)
         currentRow = 0;
@@ -1446,6 +1459,9 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
     if (addr < 0xB810)
     {
       m_Via.Write(addr, val);
+      // IRQ STAP 1: volg Atomulator updateIFR() ook bij acknowledge/IER-writes.
+      // De laatste RMW-write kan na PollTime() vallen; behoud een externe IRQ.
+      m_interrupt = (m_Via.IsInterruptPending() || m_nExternalIrq) ? 1 : 0;
     }
 
     if (addr == 0xB800 || addr == 0xB801)
@@ -1531,6 +1547,11 @@ void CAtomEmulator::Reset()
   m_Mmc.Reset();
   m_nGfxMode = 0;
   m_nCss = 0;
+  m_nPaletteTraceFrame = 0;
+  m_nLastIrqTraceFrame = 0xFFFFFFF8;
+  m_nLastCssWriteTraceFrame = 0xFFFFFFF8;
+  m_nLastCssRasterTraceFrame = 0xFFFFFFF8;
+  m_nLastRasterCss = 0;
   ResetROM();
 
   // Lees resetvector uit $FFFC / $FFFD
@@ -1538,17 +1559,20 @@ void CAtomEmulator::Reset()
   uint8_t hi = ReadMem(0xFFFD);
   m_pc = lo | (hi << 8);
 
-  CLogger::Get()->Write("emulator", LogNotice, "Core %u: Reset vector gelezen -> $%02X%02X -> PC = $%04X", 
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u: Reset vector gelezen -> $%02X%02X -> PC = $%04X",
                         m_nCoreId, (unsigned)hi, (unsigned)lo, (unsigned)m_pc);
 
   m_p.i = 1;
   m_s = 0xFF;
   m_nmi = m_oldnmi = m_nmilock = 0;
   m_nExternalIrq = 0;
+  // IRQ: reset mag geen oud herkend verzoek of oude lijnstatus laten staan.
+  m_interrupt = 0;
+  m_skipint = 0;
 
   CLogger::Get()->Write("emulator", LogNotice, "Core %u: Reset() voltooid (S=%02X, I=%u)", m_nCoreId, m_s, m_p.i);
-// Debug: Voer de eerste paar instructies vanaf PC=$FF3F direct uit of log ze
-  CLogger::Get()->Write("emulator", LogNotice, "Core %u gestart op PC=$%04X, Eerste opcode = $%02X", 
+  // Debug: Voer de eerste paar instructies vanaf PC=$FF3F direct uit of log ze
+  CLogger::Get()->Write("emulator", LogNotice, "Core %u gestart op PC=$%04X, Eerste opcode = $%02X",
                         m_nCoreId, (unsigned)m_pc, (unsigned)ReadMem(m_pc));
 }
 
@@ -1562,53 +1586,19 @@ void CAtomEmulator::PollTime(int c)
   }
   m_totcyc += c;
 
-  // Cycle-accurate stepping: decrement timers and update peripherals per CPU cycle.
-  for (int i = 0; i < c; ++i)
-  {
-    m_Via.DecrementT1C(1);
-    if (!(m_Via.GetACR() & 0x20))
-    {
-      m_Via.DecrementT2C(1);
-    }
-
-    if (m_Via.GetT1C() < 0 || m_Via.GetT2C() < 0)
-    {
-      m_Via.UpdateTimers(1);
-    }
-
-    // Update interrupt line: actief als OF de geëmuleerde VIA OF de fysieke GPIO 18 een IRQ geeft!
-    m_interrupt = (m_Via.IsInterruptPending() || m_nExternalIrq) ? 1 : 0;
-  }
+  // TIMING: de VIA bezit nu zelf decrement, underflow en herlaadcycli.
+  m_Via.UpdateTimers(c);
+  m_interrupt = (m_Via.IsInterruptPending() || m_nExternalIrq) ? 1 : 0;
 }
 
 void CAtomEmulator::Update(void)
 {
-  // -------------------------------------------------------------------------
-  // 1. Dynamische cyclusberekening op basis van de Circle Hardware Timer
-  // -------------------------------------------------------------------------
-  static u64 s_nLastTimeUs[4] = {0, 0, 0, 0};
-
-  unsigned coreIdx = m_nCoreId & 3;
-  u64 nNowUs = CTimer::Get()->GetClockTicks64();
-
-  if (s_nLastTimeUs[coreIdx] == 0)
-  {
-    s_nLastTimeUs[coreIdx] = nNowUs - 20000;
-  }
-
-  u64 elapsedUs = nNowUs - s_nLastTimeUs[coreIdx];
-  s_nLastTimeUs[coreIdx] = nNowUs;
-
-  if (elapsedUs > 40000)
-  {
-    elapsedUs = 20000;
-  }
-
-  // 1 MHz basisklok. Turbo = 5x snelheid (5 MHz)
-  int speedFactor = m_bTurbo ? 5 : 1;
-  int cycleBudget = (int)elapsedUs * speedFactor;
-
-  Exec6502(cycleBudget, 1);
+  // TIMING: voer één veld uit met hetzelfde scanlijnbudget als Atomulator.
+  // PollTime(c) blijft de timer per CPU-instructieklok bijwerken; turbo vergroot
+  // alleen het aantal CPU-cycli per scanlijn, niet de videolijnfrequentie.
+  const int frameLines = m_bPAL ? 312 : 262;
+  const int cyclesPerLine = 64 * (m_bTurbo ? 5 : 1);
+  Exec6502(frameLines, cyclesPerLine);
 
   // -------------------------------------------------------------------------
   // 2. Scherm- en animatielogica
@@ -1631,49 +1621,70 @@ void CAtomEmulator::Update(void)
     }
     else // grafische modus 1..15
     {
-      u8 vdgMode = m_nGfxMode;
-      switch (m_nGfxMode)
-      {
-      case 1:
-        vdgMode = 1;
-        break;
-      case 2:
-        vdgMode = 7;
-        break;
-      case 3:
-        vdgMode = 13;
-        break;
-      case 4:
-        vdgMode = 15;
-        break;
-      default:
-        vdgMode = m_nGfxMode;
-        break;
-      }
-
-      for (int line = 0; line < 192; line++)
-      {
-        m_Video.RenderLine(line, m_pRam, vdgMode, m_nCss);
-      }
-
+      // RASTER: bitmapregels zijn tijdens Exec6502 opgebouwd met de
+      // mode/CSS van dat rastermoment; geen eindwaarde over het frame tekenen.
       m_bFullRedrawNeeded = false;
     }
   }
 }
-bool CAtomEmulator::IsFieldSyncActive(void) const
+void CAtomEmulator::RenderRasterLine(int physicalLine)
 {
-  if (m_bPAL)
+  // MODE: behoud de bestaande Atom->VDG-modusvertaling voor de bitmapdecoder.
+  u8 vdgMode = m_nGfxMode;
+  switch (m_nGfxMode)
   {
-    // PAL VBLANK (Field Sync) is actief op scanlijnen 192 t/m 240
-    return (m_lns >= 192 && m_lns <= 240);
+  case 1:
+    vdgMode = 1;
+    break;
+  case 2:
+    vdgMode = 7;
+    break;
+  case 3:
+    vdgMode = 13;
+    break;
+  case 4:
+    vdgMode = 15;
+    break;
+  default:
+    break;
   }
-  else
+
+  // RASTER: sample mode en CSS nu, bij de scanlijn, zoals Atomulator drawline().
+  m_Video.RenderLine(physicalLine, m_pRam, vdgMode, m_nCss);
+
+  // VIDEO CSS TRACE: bevestig dat de CSS-write de pixelbuffer bereikt. Tel
+  // alleen palettebankpixels op overgangslijnen; normale scanlines blijven snel.
+  if (m_nCss != m_nLastRasterCss)
   {
-    // NTSC VBLANK actief op scanlijnen 192 t/m 220
-    return (m_lns >= 192 && m_lns <= 220);
+    if (m_nPaletteTraceFrame - m_nLastCssRasterTraceFrame >= 8)
+    {
+      const u8 *line = m_Video.GetVRAM() + physicalLine * 256;
+      unsigned css0Pixels = 0, css2Pixels = 0;
+      for (unsigned x = 0; x < 256; ++x)
+      {
+        if (line[x] >= 1 && line[x] <= 4)
+          ++css0Pixels;
+        else if (line[x] >= 5 && line[x] <= 8)
+          ++css2Pixels;
+      }
+      CLogger::Get()->Write("VIDEO_CSS", LogNotice,
+                            "raster core=%u css=%u mode=%u line=%d bank0=%u bank2=%u",
+                            m_nCoreId, m_nCss, m_nGfxMode, physicalLine, css0Pixels, css2Pixels);
+      m_nLastCssRasterTraceFrame = m_nPaletteTraceFrame;
+    }
+    m_nLastRasterCss = m_nCss;
   }
 }
 
+bool CAtomEmulator::IsFieldSyncActive(void) const
+{
+  // VSYNC/VBL volgt Atomulator: actief vanaf lijn 192, uit bij drawline(224).
+  return (m_lns >= 192 && m_lns < 224);
+}
+
+// COMPATIBILITEIT TOETSENBORD: herstel de oorspronkelijke CPU-uitvoering.
+// De brede omzetting naar buscycli is teruggedraaid na de gemelde ASDF -> GUB@
+// regressie. De afzonderlijke VIA-correcties blijven via PollTime() actief.
 void CAtomEmulator::Exec6502(int linenum, int cpl)
 {
   uint16_t addr;
@@ -1792,39 +1803,36 @@ void CAtomEmulator::Exec6502(int linenum, int cpl)
 
   // m_nGfxMode = m_Pia.GetGfxMode(); // to much love will kill you in the end...
 
-  int totalBudget = linenum * cpl;
   static u32 s_nFrameCounter = 0;
   static u32 s_nInstructionCount = 0;
   u32 startIns = m_ins;
 
-  m_cycles += totalBudget;
-
-  // Rij 0 t/m 15 beginnen met de CSS-waarde die aan het begin van het frame geldt (m_nCss = 1)
+  // Tekstregels beginnen elk frame met de actuele CSS; latere PIA-writes
+  // overschrijven vanaf hun rasterregel, zoals de scanlijnrenderer dat doet.
   memset(m_aRowCss, m_nCss, sizeof(m_aRowCss));
 
-  PollSound();
+  // ATOMULATOR RASTER: het beeld wordt vóór de CPU-cycli van iedere lijn
+  // opgebouwd. Twee halve lijnen houden de CPU/VIA-fase gelijk aan Atomulator.
+  const int halflineCount = (cpl > 1) ? 2 : 1;
+  const int cyclesPerHalfline = (cpl > 1) ? (cpl >> 1) : cpl;
 
-  while (m_cycles > 0)
+  for (int line = 0; line < linenum; ++line)
   {
-    // Bereken virtuele scanlijnpositie (0..311) op basis van het frameverloop
-    int elapsedCycles = totalBudget - m_cycles;
-    if (elapsedCycles < 0)
-      elapsedCycles = 0;
-
-    if (cpl > 0 && cpl != 1)
+    m_lns = line;
+    if (line < 192)
     {
-      m_lns = elapsedCycles / cpl;
-      if (m_lns >= linenum)
-        m_lns = linenum - 1;
-    }
-    else
-    {
-      // Bij cpl == 1 (direct aantal microseconden) schalen we elapsedCycles (0..20000) naar 0..311 scanlijnen
-      m_lns = (elapsedCycles * 312) / (totalBudget > 0 ? totalBudget : 20000);
-      if (m_lns >= 312)
-        m_lns = 311;
+      // ATOMULATOR RASTER: CSS en grafische mode worden op de lijnstart bemonsterd.
+      RenderRasterLine(line);
     }
 
+    for (int halfline = 0; halfline < halflineCount; ++halfline)
+    {
+      // Atomulator pollt audio per halve lijn, vóór het CPU-budget.
+      PollSound();
+      m_cycles += cyclesPerHalfline;
+
+      while (m_cycles > 0)
+      {
     oldcyc = m_cycles;
     if (m_skipint == 1)
       m_skipint = 0;
@@ -3403,6 +3411,17 @@ void CAtomEmulator::Exec6502(int linenum, int cpl)
     // ------------------------------------------------------------
     if ((m_interrupt && !m_p.i && !m_skipint) || m_skipint == 2)
     {
+      // VIDEO CSS TRACE: meet of de echte CPU de timer-/GPIO-IRQ accepteert.
+      // Begrensd tot eens per 8 frames om de emulatietiming niet te overspoelen.
+      if (m_interrupt && !m_p.i &&
+          m_nPaletteTraceFrame - m_nLastIrqTraceFrame >= 8)
+      {
+        CLogger::Get()->Write("VIDEO_CSS", LogNotice,
+                              "IRQ accept core=%u pc=%04X line=%d cycles=%d IFR=%02X T1=%d",
+                              m_nCoreId, m_pc, m_lns, m_totcyc, m_Via.GetIFR(), m_Via.GetT1C());
+        m_nLastIrqTraceFrame = m_nPaletteTraceFrame;
+      }
+
       // Debug: Detecteer IRQ halverwege het frame (bijv. binnen de zichtbare 192 scanlijnen)
       // We filteren op scanlijnen > 10 en < 192 om VBLANK/start-van-frame interrupts te negeren
       //  if (m_lns > 10 && m_lns < 192)
@@ -3443,11 +3462,14 @@ void CAtomEmulator::Exec6502(int linenum, int cpl)
     {
       m_skipint = 2;
     }
-  } // Einde while (m_cycles > 0)
+      } // instruction loop for this halfline
+    }   // two half-lines per raster line
+  }
 
   u32 executedIns = m_ins - startIns;
   s_nInstructionCount += executedIns;
   s_nFrameCounter++;
+  ++m_nPaletteTraceFrame;
 }
 
 // -----------------------------------------------------------------------------

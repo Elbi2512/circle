@@ -56,7 +56,6 @@ class CAtomEmulator
 public:
     // Toevoegen voor GPIO interrupt triggers:
     void SetNmi(int nmi) { m_nmi = nmi; }
-    void SetExternalIrq(int irq) { m_interrupt = irq; }
     CAtomEmulator(void);
     ~CAtomEmulator();
 
@@ -85,6 +84,8 @@ public:
     // Display & Video Status
     bool IsFieldSyncActive(void) const;
     void SetPAL(bool bPAL) { m_bPAL = bPAL; }
+    // TIMING: Atomulator gebruikt 64 CPU-cycli per scanlijn.
+    u64 GetFrameTimeUs() const { return (m_bPAL ? 312ULL : 262ULL) * 64ULL; }
     uint8_t GetGfxMode() const { return m_nGfxMode; }
     bool HasVRAMChanged() const { return m_bVRAMChanged; }
     void ResetVRAMChanged() { m_bVRAMChanged = false; }
@@ -127,6 +128,7 @@ private:
     void SetDosRomPtr();
     void SetRRPtrs();
     void ResetROM();
+    void RenderRasterLine(int physicalLine);
     int RamEnabled(uint16_t addr);
     inline uint16_t GetSW();
 
@@ -206,6 +208,12 @@ private:
     // Video & Display status
     u8 m_nGfxMode{0};
     u8 m_nCss{0};
+    // VIDEO CSS TRACE: tijdelijk meetpunt voor writes en de eerstvolgende rasterlijn.
+    u32 m_nPaletteTraceFrame{0};
+    u32 m_nLastIrqTraceFrame{0xFFFFFFF8};
+    u32 m_nLastCssWriteTraceFrame{0xFFFFFFF8};
+    u32 m_nLastCssRasterTraceFrame{0xFFFFFFF8};
+    u8 m_nLastRasterCss{0};
     uint8_t m_nRtcIndex{0};
     int m_debugon{1};
     int m_snow{0};

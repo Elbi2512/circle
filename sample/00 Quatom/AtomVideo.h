@@ -29,6 +29,7 @@ public:
     CAtomVideo(void);
     ~CAtomVideo(void);
 
+    // Teken één fysieke MC6847-scanlijn; mode/CSS worden op dit moment bemonsterd.
     void RenderLine(int nLine, const u8 *pRam, u8 nGfxMode, u8 nCss);
 
     // Getters

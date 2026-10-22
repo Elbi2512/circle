@@ -26,10 +26,10 @@ static const char FromKernel[] = "kernel";
 CKernel *CKernel::s_pThis = 0;
 
 CKernel::CKernel(void)
-	: m_Screen(m_Options.GetWidth(), m_Options.GetHeight()),
+	: m_Screen(1366, 768), // m_Options.GetWidth(), m_Options.GetHeight()),
 	  m_Logger(m_Options.GetLogLevel()),
-	  m_nWidth(0),
-	  m_nHeight(0)
+	  m_nWidth(1366),
+	  m_nHeight(768)
 {
 	s_pThis = this;
 	m_ActLED.Blink(5);
@@ -57,8 +57,8 @@ boolean CKernel::Initialize(void)
 
 	if (bOK)
 	{
-		m_nWidth = m_Screen.GetWidth();
-		m_nHeight = m_Screen.GetHeight();
+		m_nWidth = 1366; // m_Screen.GetWidth();
+		m_nHeight = 768; //	m_Screen.GetHeight();
 	}
 
 	return bOK;

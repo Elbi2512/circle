@@ -250,56 +250,28 @@ void CAtomVideo::RenderLine(int line, const u8 *pRam, u8 nGfxMode, u8 nCss)
 
     nGfxMode &= 0x0F;
 
-    // 1. Bepaal de verticale schaalfactor (1x, 2x of 3x)
-    int scaleY = 1;
-    switch (nGfxMode)
-    {
-    // 64-lijnen modi (3x herhalen naar 192 scanlijnen)
-    case 1:
-    case 11:
-        scaleY = 3;
-        break;
+    // RASTER: line is de fysieke uitvoerscanlijn. Iedere herhaalde lijn wordt
+    // apart opgebouwd, zodat CSS-wissels tussen even en oneven lijnen zichtbaar zijn.
+    const int linesPerRow = s_LinesPerRow[nGfxMode];
+    const int bytesPerRow = s_BytesPerRow[nGfxMode];
+    const int sourceRow = line / linesPerRow;
 
-    // 96-lijnen modi (2x herhalen naar 192 scanlijnen: o.a. Mode 3 Snapper en Mode 7)
-    case 3:
-    case 5:
-    case 7:
-    case 9:
-    case 13:
-        scaleY = 2;
-        break;
-
-    // 192-lijnen modi (Tekstmodi en Mode 13, 15): 1:1 weergave
-    default:
-        scaleY = 1;
-        break;
-    }
-
-    // Grenscontrole op het aantal binnenkomende bronlijnen
-    if (line >= (192 / scaleY))
-    {
-        return;
-    }
-
-    // 2. Bereken VRAM bronadres en doelbuffer
-    int bytesPerRow = s_BytesPerRow[nGfxMode];
+    // 1. Bepaal het VRAM-adres en de eigen doelregel van deze scanlijn.
     uint16_t lineAddr;
-
     if ((nGfxMode & 1) == 0)
     {
-        // Even modi: Tekst / Semigraphics (16 karakterrijen x 12 scanlines)
-        int row = line / 12;
-        lineAddr = 0x8000 + (row * bytesPerRow);
+        // Tekst/Semigraphics: sy verandert per scanlijn, VRAM-adres per 12 lijnen.
+        lineAddr = 0x8000 + ((line / 12) * bytesPerRow);
     }
     else
     {
-        // Grafische modi: 1 rij per bronlijn
-        lineAddr = 0x8000 + (line * bytesPerRow);
+        // Grafiek: een bronregel wordt volgens de mode meerdere keren getoond.
+        lineAddr = 0x8000 + (sourceRow * bytesPerRow);
     }
 
-    u8 *pLineBuf = &m_VRAM[(line * scaleY) * 256];
+    u8 *pLineBuf = &m_VRAM[line * 256];
 
-    // 3. Render de pixels naar de eerste scanline van het blok
+    // 2. Bouw precies deze fysieke scanlijn op met de actuele mode en CSS.
     switch (nGfxMode)
     {
     case 0:
@@ -413,15 +385,6 @@ void CAtomVideo::RenderLine(int line, const u8 *pRam, u8 nGfxMode, u8 nCss)
         }
         break;
     }
-    // 4. Dupliceer de zojuist berekende scanline
-    if (scaleY == 2)
-    {
-        memcpy(pLineBuf + 256, pLineBuf, 256);
-    }
-    else if (scaleY == 3)
-    {
-        // Lijn 1 en lijn 2 in één aanroep vullen:
-        memcpy(pLineBuf + 256, pLineBuf, 256);
-        memcpy(pLineBuf + 512, pLineBuf, 256);
-    }
+    // RASTER: geen blok meer achteraf dupliceren; de emulator roept
+    // deze functie voor iedere fysieke scanlijn aan, met de CSS van die lijn.
 }

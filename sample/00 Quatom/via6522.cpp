@@ -27,6 +27,8 @@ void CVia6522::Reset()
 
     m_ifr = 0;
     m_ier = 0;
+    // ATOMULATOR TIMING: de signed sentinel-waarde en hit-vlaggen initialiseren
+    // tellers zoals resetvia(); timerwrites starten de echte tellerwaarden.
     m_t1c = m_t1l = 0x1FFFE;
     m_t2c = m_t2l = 0x1FFFE;
     m_t1hit = 1;
@@ -50,92 +52,36 @@ void CVia6522::UpdateIFR()
     }
 }
 
-/*
+// ATOMULATOR TIMING: PollTime(c) verlaagd de VIA-counters met de hele
+// instructiecyclusportie en roept updatetimers() op rond signed underflow.
 void CVia6522::UpdateTimers(int cycles)
 {
-    // Verwerk Timer 1
-    // Verwerk Timer 1
-    if (m_t1c < -3)
-    {
-        while (m_t1c < -3)
-        {
-            m_t1c += m_t1l + 4;
-        }
-
-        if (!m_t1hit)
-        {
-            m_ifr |= TIMER1INT;
-            UpdateIFR();
-        }
-
-        if ((m_acr & 0x80) && !m_t1hit)
-        {
-            m_timerout ^= 1;
-        }
-
-        if (!(m_acr & 0x40))
-        {
-            m_t1hit = 1;
-        }
-        if (!(m_acr & 0x40))
-        {
-            m_t1hit = 1;
-        }
-    }
-
-    // Verwerk Timer 2
+    m_t1c -= cycles;
     if (!(m_acr & 0x20))
+        m_t2c -= cycles;
+
+    if (m_t1c < -1 || m_t2c < -1)
     {
-        if (m_t2c < -3 && !m_t2hit)
+        if (m_t1c < -3)
         {
-            if (!m_t2hit)
+            // Free-run behoudt de restfase van deze instructie; periode is latch + 4.
+            while (m_t1c < -3)
+                m_t1c += m_t1l + 4;
+
+            if (!m_t1hit)
             {
-                m_ifr |= TIMER2INT;
+                m_ifr |= TIMER1INT;
                 UpdateIFR();
-            }
-            m_t2hit = 1;
-        }
-    }
-}
 
-*/
-
-void CVia6522::UpdateTimers(int cycles)
-{
-    // Verwerk Timer 1
-    if (m_t1c < 0)
-    {
-        if (!m_t1hit)
-        {
-            m_ifr |= TIMER1INT;
-            UpdateIFR();
-
-            if (m_acr & 0x80)
-            {
-                m_timerout ^= 1; // PB7 toggle
+                if (m_acr & 0x80)
+                    m_timerout = (m_acr & 0x40) ? (m_timerout ^ 1) : 1;
             }
 
-            // In one-shot mode triggert hij slechts eenmaal per write naar T1CH
             if (!(m_acr & 0x40))
-            {
                 m_t1hit = 1;
-            }
         }
 
-        // 6522 reload formule: periode is latch + 2 cycli
-        if (m_acr & 0x40) // Free-running
-        {
-            while (m_t1c < 0)
-            {
-                m_t1c += (m_t1l + 2);
-            }
-        }
-    }
-
-    // Verwerk Timer 2 (alleen one-shot timer modus)
-    if (!(m_acr & 0x20))
-    {
-        if (m_t2c < 0 && !m_t2hit)
+        if (!(m_acr & 0x20) && m_t2c < -3 && !m_t2hit)
         {
             m_ifr |= TIMER2INT;
             UpdateIFR();
@@ -151,7 +97,8 @@ void CVia6522::Write(uint16_t addr, uint8_t val)
     case ORA:
         m_ifr &= ~PORTAINT;
         UpdateIFR();
-        // Fallthrough naar ORAnh!
+        // ORA acknowledge deelt de data-access met ORAnh (C++17 expliciet).
+        [[fallthrough]];
     case ORAnh:
         m_ora = val;
         m_porta = (m_porta & ~m_ddra) | (m_ora & m_ddra);
@@ -187,6 +134,7 @@ void CVia6522::Write(uint16_t addr, uint8_t val)
 
     case T1LH:
         m_t1l = (m_t1l & 0xFF) | (static_cast<int32_t>(val) << 8);
+        // ATOMULATOR: alleen in free-run acknowledgeert T1LH timer1.
         if (m_acr & 0x40)
         {
             m_ifr &= ~TIMER1INT;
@@ -195,12 +143,11 @@ void CVia6522::Write(uint16_t addr, uint8_t val)
         break;
 
     case T1CH:
+        // ATOMULATOR: laden start op latch+1; PollTime(c) telt daarna instructiecycli af.
         if ((m_acr & 0xC0) == 0x80)
-        {
             m_timerout = 0;
-        }
         m_t1l = (m_t1l & 0xFF) | (static_cast<int32_t>(val) << 8);
-        m_t1c = m_t1l + 2; // Use latch+2 cycles for initial period (matches reload behavior)
+        m_t1c = m_t1l + 1;
         m_ifr &= ~TIMER1INT;
         UpdateIFR();
         m_t1hit = 0;
@@ -211,12 +158,11 @@ void CVia6522::Write(uint16_t addr, uint8_t val)
         break;
 
     case T2CH:
+        // ATOMULATOR: T2 start op latch; timer mode krijgt de extra starttick.
         m_t2l = (m_t2l & 0xFF) | (static_cast<int32_t>(val) << 8);
         m_t2c = m_t2l;
         if (!(m_acr & 0x20))
-        {
-            m_t2c++;
-        }
+            ++m_t2c;
         m_ifr &= ~TIMER2INT;
         UpdateIFR();
         m_t2hit = 0;
@@ -253,7 +199,8 @@ uint8_t CVia6522::Read(uint16_t addr)
     case ORA:
         m_ifr &= ~PORTAINT;
         UpdateIFR();
-        // Fallthrough naar ORAnh!
+        // ORA acknowledge deelt de data-access met ORAnh (C++17 expliciet).
+        [[fallthrough]];
     case ORAnh:
         temp = m_ora & m_ddra;
         // PA7 input is cleared (printer busy status simulation)
@@ -293,14 +240,11 @@ uint8_t CVia6522::Read(uint16_t addr)
     case T1CL:
         m_ifr &= ~TIMER1INT;
         UpdateIFR();
-        if (m_t1c < -1)
-            return 0xFF;
-        return m_t1c & 0xFF;
+        // ATOMULATOR: de verlopen T1-tellerbus leest als $FF tijdens de underflowfase.
+        return m_t1c < -1 ? 0xFF : (m_t1c & 0xFF);
 
     case T1CH:
-        if (m_t1c < -1)
-            return 0xFF;
-        return (m_t1c >> 8) & 0xFF;
+        return m_t1c < -1 ? 0xFF : ((m_t1c >> 8) & 0xFF);
 
     case T2CL:
         m_ifr &= ~TIMER2INT;

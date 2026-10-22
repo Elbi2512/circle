@@ -14,14 +14,11 @@ public:
     uint8_t Read(uint16_t addr);
     void UpdateTimers(int cycles);
 
-    // Publieke toegang tot interne timer-tellers voor 6502 PollTime afhandeling
+    // Timerstatus voor diagnostiek; UpdateTimers() verzorgt zelf alle klokstappen.
     int32_t GetT1C() const { return m_t1c; }
     int32_t GetT2C() const { return m_t2c; }
     uint8_t GetACR() const { return m_acr; }
     uint8_t GetIFR() const { return m_ifr; } // of de exacte naam van de interne IFR-variabele
-
-    void DecrementT1C(int cycles) { m_t1c -= cycles; }
-    void DecrementT2C(int cycles) { m_t2c -= cycles; }
 
     // Interrupt status opvragen
     bool IsInterruptPending() const { return (m_ifr & 0x80) != 0; }
@@ -83,6 +80,7 @@ private:
     uint8_t m_ifr;
     uint8_t m_ier;
 
+    // ATOMULATOR TIMING: hit-vlaggen stoppen one-shot interrupts zonder de teller stil te zetten.
     uint8_t m_t1hit;
     uint8_t m_t2hit;
     uint8_t m_timerout;

@@ -40,3 +40,7 @@ LIBS := $(CIRCLEHOME)/addon/wlan/libwlan.a \
 include $(CIRCLEHOME)/Rules.mk
 
 -include $(DEPS)
+# FIX build: CHECK_DEPS=0 schakelt automatische headertracking uit.
+# Een gewijzigde CVia6522 verandert ook de layout/array-stride van CAtomEmulator.
+# Bouw daarom alle projectobjecten opnieuw bij wijzigingen aan deze gedeelde headers.
+$(OBJS): atomemulator.h via6522.h pia8255.h atom.h kernel.h
