@@ -574,47 +574,68 @@ void CAtomMC::WfnDirectoryOpen()
 
 void CAtomMC::WfnSetCWDirectory()
 {
-    if (m_globalData[0] == '\0' || (m_globalData[0] == '/' && m_globalData[1] == '\0'))
+    // FIX CWD: absolute paden beginnen bij de eigen core-root, relatieve bij
+    // de huidige map. Bouw eerst een kandidaat; een mislukte CWD verandert niets.
+    char candidate[MAXPATH + 1] = {};
+    const char *input = (const char *)m_globalData;
+    size_t inputLength = 0;
+    while (inputLength < sizeof(m_globalData) && input[inputLength] != '\0')
+        ++inputLength;
+    if (inputLength == sizeof(m_globalData))
     {
-        m_currentPath[0] = '\0';
+        m_mmcToAtom = STATUS_COMPLETE | FR_INVALID_NAME;
+        return;
     }
-    else if (strcmp((const char *)m_globalData, "..") == 0)
-    {
-        int lastSlashIdx = -1;
-        for (int i = 0; m_currentPath[i] != '\0'; i++)
-        {
-            if (m_currentPath[i] == '/')
-            {
-                lastSlashIdx = i;
-            }
-        }
 
-        if (lastSlashIdx != -1)
-        {
-            m_currentPath[lastSlashIdx] = '\0';
-        }
-        else
-        {
-            m_currentPath[0] = '\0';
-        }
-    }
-    else
+    size_t used = 0;
+    if (inputLength != 0 && input[0] != '/')
     {
-        if (m_currentPath[0] != '\0')
+        used = strlen(m_currentPath);
+        memcpy(candidate, m_currentPath, used + 1);
+    }
+
+    // Normaliseer componenten, zonder leidende/dubbele slash in m_currentPath.
+    // '..' stopt bij de eigen core-root, ook in een samengesteld pad.
+    for (size_t pos = 0; pos < inputLength;)
+    {
+        while (pos < inputLength && input[pos] == '/')
+            ++pos;
+        const size_t begin = pos;
+        while (pos < inputLength && input[pos] != '/')
+            ++pos;
+        const size_t length = pos - begin;
+        if (length == 0 || (length == 1 && input[begin] == '.'))
+            continue;
+        if (length == 2 && input[begin] == '.' && input[begin + 1] == '.')
         {
-            strcat(m_currentPath, "/");
+            while (used != 0 && candidate[used - 1] != '/')
+                --used;
+            if (used != 0)
+                --used;
+            candidate[used] = '\0';
+            continue;
         }
-        strcat(m_currentPath, (const char *)m_globalData);
+        const size_t separator = used != 0 ? 1 : 0;
+        if (used + separator + length > MAXPATH)
+        {
+            m_mmcToAtom = STATUS_COMPLETE | FR_INVALID_NAME;
+            return;
+        }
+        if (separator)
+            candidate[used++] = '/';
+        memcpy(candidate + used, input + begin, length);
+        used += length;
+        candidate[used] = '\0';
     }
 
     CString fullPath;
-    fullPath.Format("%s%s", s_CoreFolderNames[m_pEmulator->GetCoreID()], m_currentPath);
-
+    fullPath.Format("%s%s", s_CoreFolderNames[m_pEmulator->GetCoreID()], candidate);
     DIR testDir;
     FRESULT res = f_opendir(&testDir, fullPath);
     if (res == FR_OK)
     {
         f_closedir(&testDir);
+        memcpy(m_currentPath, candidate, used + 1);
         m_mmcToAtom = STATUS_OK;
     }
     else
