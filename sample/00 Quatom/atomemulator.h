@@ -208,14 +208,7 @@ private:
     // Video & Display status
     u8 m_nGfxMode{0};
     u8 m_nCss{0};
-    // VIDEO CSS TRACE: tijdelijk meetpunt voor writes en de eerstvolgende rasterlijn.
-    u32 m_nPaletteTraceFrame{0};
-    u32 m_nLastIrqTraceFrame{0xFFFFFFF8};
-    u32 m_nLastCssWriteTraceFrame{0xFFFFFFF8};
-    u32 m_nLastCssRasterTraceFrame{0xFFFFFFF8};
-    u8 m_nLastRasterCss{0};
     uint8_t m_nRtcIndex{0};
-    int m_debugon{1};
     int m_snow{0};
     uint16_t m_vid_top{0xA000};
     int m_sndatomsid{0};
@@ -224,9 +217,6 @@ private:
 
     // Caches & Buffers
     uint8_t m_fetcheddat[32];
-    uint8_t m_fetchc[0x10000];
-    uint8_t m_readc[0x10000];
-    uint8_t m_writec[0x10000];
     uint8_t m_LastTextVRAM[512];
 
     // Hardware componenten

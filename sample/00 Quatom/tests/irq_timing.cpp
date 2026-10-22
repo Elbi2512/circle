@@ -30,8 +30,6 @@ public:
     int m_ins=0, m_lns=0, m_tapeon=0, m_nmi=0, m_oldnmi=0, m_nmilock=0;
     int m_skipint=0;
     uint8_t m_nExternalIrq=0, m_nCss=0, m_aRowCss[16]{};
-    uint32_t m_nPaletteTraceFrame=0;
-    uint32_t m_nLastIrqTraceFrame=0xFFFFFFF8;
     CPia8255 m_Pia;
     CVia6522 m_Via;
     CAtomVideo m_Video;

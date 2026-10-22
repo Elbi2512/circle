@@ -25,20 +25,21 @@ const u32 CAtomVideo::s_PaletteARGB[9] = {
 // Even modi (0, 2, 4, 6, 8, 10, 12, 14): Tekst/Semigraphics (16 rijen x 12 = 192)
 // Mode 1:  64x64   (64 x 3 = 192)
 // Mode 3:  128x64  (64 x 3 = 192)
-// Mode 5:  64x96   (96 x 2 = 192)  [Gecorrigeerd: was 3]
+// Mode 5:  128x64  (64 x 3 = 192), vier kleuren (CLEAR 2a)
 // Mode 7:  128x96  (96 x 2 = 192)
-// Mode 9:  64x192  (192 x 1 = 192) [Gecorrigeerd: was 2]
+// Mode 9:  128x96  (96 x 2 = 192), vier kleuren (CLEAR 3a, Snapper)
 // Mode 11: 128x192 (192 x 1 = 192)
 // Mode 13: 128x192 (192 x 1 = 192)
 // Mode 15: 256x192 (192 x 1 = 192)
 const int CAtomVideo::s_LinesPerRow[16] = {
-    12, 3, 12, 3, 12, 2, 12, 2, 12, 1, 12, 1, 12, 1, 12, 1};
+    12, 3, 12, 3, 12, 3, 12, 2, 12, 2, 12, 1, 12, 1, 12, 1};
 
 // Aantal bytes per scanlinerij in Atom RAM:
-// Mode 1, 3, 5, 7, 9, 11 gebruiken 16 bytes per rij.
-// Tekstmodi, Mode 13 en Mode 15 gebruiken 32 bytes per rij.
+// FIX kleurenmodi, conform Atomulator: 5 en 9 zijn 128 pixels breed
+// met 2 bits/pixel, dus 32 bytes/rij. Herhaal ze respectievelijk 3 en 2 keer.
+// Alleen grafische modi 1, 3, 7 en 11 gebruiken 16 bytes per rij.
 const int CAtomVideo::s_BytesPerRow[16] = {
-    32, 16, 32, 16, 32, 16, 32, 16, 32, 16, 32, 16, 32, 32, 32, 32};
+    32, 16, 32, 16, 32, 32, 32, 16, 32, 32, 32, 16, 32, 32, 32, 32};
 
 // Embedded MC6847 Karaktergenerator Font (64 karakters x 12 scanlines)
 const u8 CAtomVideo::s_FontData[64 * 12] = {
@@ -318,8 +319,6 @@ void CAtomVideo::RenderLine(int line, const u8 *pRam, u8 nGfxMode, u8 nCss)
     }
 
     case 1:
-    case 5:
-    case 9:
         // 64 pixels breed, 4 kleuren (16 bytes/rij -> 4x horizontaal opgerekt)
         for (int x = 0; x < 256; x += 16)
         {
@@ -356,7 +355,11 @@ void CAtomVideo::RenderLine(int line, const u8 *pRam, u8 nGfxMode, u8 nCss)
         }
         break;
     }
+    case 5:
+    case 9:
     case 13:
+        // FIX: deze drie kleurenmodi delen dezelfde 128-pixeldecoder.
+        // Het verschil zit in s_LinesPerRow, niet in de horizontale vergroting.
         // 128 pixels breed, 4 kleuren (32 bytes/rij -> 2x horizontaal opgerekt naar 256)
         for (int x = 0; x < 256; x += 8)
         {

@@ -592,18 +592,11 @@ CAtomEmulator::CAtomEmulator()
       m_cycles(0), m_output(0), m_ins(0), m_lns(0),
       m_RR_bankreg(0), m_RR_enables(0), m_RR_jumpers(0),
       m_ramrom_enable(1), m_main_ramflag(5),
-      m_nGfxMode(0), m_nCss(0), m_nPaletteTraceFrame(0),
-      m_nLastIrqTraceFrame(0xFFFFFFF8),
-      m_nLastCssWriteTraceFrame(0xFFFFFFF8), m_nLastCssRasterTraceFrame(0xFFFFFFF8),
-      m_nLastRasterCss(0), m_nRtcIndex(0),
-      m_debugon(1), m_snow(0), m_vid_top(0xA000), m_sndatomsid(0),
+      m_nGfxMode(0), m_nCss(0), m_nRtcIndex(0), m_snow(0), m_vid_top(0xA000), m_sndatomsid(0),
       m_bVRAMChanged(true), m_bFullRedrawNeeded(true)
 {
   memset(&m_p, 0, sizeof(m_p));
   memset(m_fetcheddat, 0, sizeof(m_fetcheddat));
-  memset(m_fetchc, 0, sizeof(m_fetchc));
-  memset(m_readc, 0, sizeof(m_readc));
-  memset(m_writec, 0, sizeof(m_writec));
   memset(m_LastTextVRAM, 0xFF, sizeof(m_LastTextVRAM));
 }
 
@@ -667,10 +660,6 @@ bool CAtomEmulator::LoadROM(const char *pPath, int Size, int Offset)
   {
     CLogger::Get()->Write("LoadROM", LogError, "Cannot open ROM '%s' (FatFs=%d)", fullPath, (int)res);
     return false;
-  }
-  else
-  {
-    CLogger::Get()->Write("LoadROM", LogError, "Can open ROM '%s' (FatFs=%d)", fullPath, (int)res);
   }
 
   UINT bytesRead = 0;
@@ -1049,11 +1038,6 @@ uint8_t CAtomEmulator::ReadMem(uint16_t addr)
   m_Debugger.DebugRead(addr, val);
 #endif
 
-  if (m_pc == addr)
-    m_fetchc[addr] = 31;
-  else
-    m_readc[addr] = 31;
-
   // 1. Shared pages tussen cores ($B100..$B4FF): page $B1+n is van core n
   if (addr >= 0xB100 && addr <= 0xB4FF)
   {
@@ -1281,7 +1265,6 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
 #ifdef debugger
   m_Debugger.DebugWrite(addr, val);
 #endif
-  m_writec[addr] = 31;
 
   // 1. Gedeeld geheugen tussen cores ($B100 - $B4FF)
   if (addr >= 0xB100 && addr <= 0xB4FF)
@@ -1416,17 +1399,6 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
 
     if (m_nCss != oldCss)
     {
-      // VIDEO CSS TRACE: hoogstens eens per 8 frames loggen, zodat een
-      // scanline-effect de seriële logger niet continu belast.
-      if (m_nPaletteTraceFrame - m_nLastCssWriteTraceFrame >= 8)
-      {
-        CLogger::Get()->Write("VIDEO_CSS", LogNotice,
-                              "PIA write core=%u css=%u mode=%u line=%d cycles=%d T1=%d IFR=%02X IRQ=%d",
-                              m_nCoreId, m_nCss, m_nGfxMode, m_lns, m_totcyc,
-                              m_Via.GetT1C(), m_Via.GetIFR(), m_interrupt);
-        m_nLastCssWriteTraceFrame = m_nPaletteTraceFrame;
-      }
-
       int currentRow = (int)(m_lns / 12);
       if (currentRow < 0)
         currentRow = 0;
@@ -1547,11 +1519,6 @@ void CAtomEmulator::Reset()
   m_Mmc.Reset();
   m_nGfxMode = 0;
   m_nCss = 0;
-  m_nPaletteTraceFrame = 0;
-  m_nLastIrqTraceFrame = 0xFFFFFFF8;
-  m_nLastCssWriteTraceFrame = 0xFFFFFFF8;
-  m_nLastCssRasterTraceFrame = 0xFFFFFFF8;
-  m_nLastRasterCss = 0;
   ResetROM();
 
   // Lees resetvector uit $FFFC / $FFFD
@@ -1629,51 +1596,14 @@ void CAtomEmulator::Update(void)
 }
 void CAtomEmulator::RenderRasterLine(int physicalLine)
 {
-  // MODE: behoud de bestaande Atom->VDG-modusvertaling voor de bitmapdecoder.
-  u8 vdgMode = m_nGfxMode;
-  switch (m_nGfxMode)
-  {
-  case 1:
-    vdgMode = 1;
-    break;
-  case 2:
-    vdgMode = 7;
-    break;
-  case 3:
-    vdgMode = 13;
-    break;
-  case 4:
-    vdgMode = 15;
-    break;
-  default:
-    break;
-  }
+  // FIX videomodus: GetGfxMode() bevat al PA4..PA7 van de 8255, net als
+  // Atomulator gfxmode. Dit is GEEN BASIC CLEAR-nummer: CLEAR 1/2/3/4
+  // selecteert hardwaremodus 3/7/11/15 (allemaal twee kleuren).
+  // Een tweede vertaling maakte hardwaremodus 3 foutief vierkleurenmodus 13.
+  // CSS blijft per fysieke scanlijn bemonsterd voor bestaande rastereffecten.
+  m_Video.RenderLine(physicalLine, m_pRam, m_nGfxMode, m_nCss);
 
-  // RASTER: sample mode en CSS nu, bij de scanlijn, zoals Atomulator drawline().
-  m_Video.RenderLine(physicalLine, m_pRam, vdgMode, m_nCss);
 
-  // VIDEO CSS TRACE: bevestig dat de CSS-write de pixelbuffer bereikt. Tel
-  // alleen palettebankpixels op overgangslijnen; normale scanlines blijven snel.
-  if (m_nCss != m_nLastRasterCss)
-  {
-    if (m_nPaletteTraceFrame - m_nLastCssRasterTraceFrame >= 8)
-    {
-      const u8 *line = m_Video.GetVRAM() + physicalLine * 256;
-      unsigned css0Pixels = 0, css2Pixels = 0;
-      for (unsigned x = 0; x < 256; ++x)
-      {
-        if (line[x] >= 1 && line[x] <= 4)
-          ++css0Pixels;
-        else if (line[x] >= 5 && line[x] <= 8)
-          ++css2Pixels;
-      }
-      CLogger::Get()->Write("VIDEO_CSS", LogNotice,
-                            "raster core=%u css=%u mode=%u line=%d bank0=%u bank2=%u",
-                            m_nCoreId, m_nCss, m_nGfxMode, physicalLine, css0Pixels, css2Pixels);
-      m_nLastCssRasterTraceFrame = m_nPaletteTraceFrame;
-    }
-    m_nLastRasterCss = m_nCss;
-  }
 }
 
 bool CAtomEmulator::IsFieldSyncActive(void) const
@@ -3411,32 +3341,6 @@ void CAtomEmulator::Exec6502(int linenum, int cpl)
     // ------------------------------------------------------------
     if ((m_interrupt && !m_p.i && !m_skipint) || m_skipint == 2)
     {
-      // VIDEO CSS TRACE: meet of de echte CPU de timer-/GPIO-IRQ accepteert.
-      // Begrensd tot eens per 8 frames om de emulatietiming niet te overspoelen.
-      if (m_interrupt && !m_p.i &&
-          m_nPaletteTraceFrame - m_nLastIrqTraceFrame >= 8)
-      {
-        CLogger::Get()->Write("VIDEO_CSS", LogNotice,
-                              "IRQ accept core=%u pc=%04X line=%d cycles=%d IFR=%02X T1=%d",
-                              m_nCoreId, m_pc, m_lns, m_totcyc, m_Via.GetIFR(), m_Via.GetT1C());
-        m_nLastIrqTraceFrame = m_nPaletteTraceFrame;
-      }
-
-      // Debug: Detecteer IRQ halverwege het frame (bijv. binnen de zichtbare 192 scanlijnen)
-      // We filteren op scanlijnen > 10 en < 192 om VBLANK/start-van-frame interrupts te negeren
-      //  if (m_lns > 10 && m_lns < 192)
-      //  {
-      //    static u32 s_nLastLogFrame = 0;
-      //    // Beperk logging tot maximaal eens per 30 frames om flooding over serial te voorkomen
-      //    if (s_nFrameCounter - s_nLastLogFrame > 30)
-      //    {
-      //      s_nLastLogFrame = s_nFrameCounter;
-      //      CLogger::Get()->Write("VIA_IRQ", LogNotice,
-      //                            "Core %u: IRQ halverwege frame! Scanline: %d (Tekstrij: %d), PC: $%04X, IFR: $%02X",
-      //                            m_nCoreId, (int)m_lns, (int)(m_lns / 12), (unsigned)m_pc, (unsigned)m_Via.GetIFR());
-      //    }
-      //  }
-
       m_skipint = 0;
       push(m_pc >> 8);
       push(m_pc & 0xFF);
@@ -3469,7 +3373,6 @@ void CAtomEmulator::Exec6502(int linenum, int cpl)
   u32 executedIns = m_ins - startIns;
   s_nInstructionCount += executedIns;
   s_nFrameCounter++;
-  ++m_nPaletteTraceFrame;
 }
 
 // -----------------------------------------------------------------------------

@@ -989,13 +989,6 @@ void CAtomRunner::KeyStatusHandlerRaw(unsigned char ucModifiers, const unsigned 
     if (hid == 0x44)
     {
       s_pThis->m_AtomEmulator[activeCore].ToggleTurbo();
-      bool bNowTurbo = s_pThis->m_AtomEmulator[activeCore].IsTurbo();
-
-      CLogger::Get()->Write("KeyDebug", LogNotice,
-                            "F11: Turbo Mode op Core %u = %s (%s)",
-                            activeCore,
-                            bNowTurbo ? "AAN (5 MHz)" : "UIT (1 MHz)",
-                            bNowTurbo ? "Warp Speed" : "Standaard");
       continue;
     }
 
@@ -1004,7 +997,6 @@ void CAtomRunner::KeyStatusHandlerRaw(unsigned char ucModifiers, const unsigned 
     {
       s_pThis->m_AtomEmulator[activeCore].Reset();
       s_pThis->m_AtomEmulator[activeCore].ForceFullRedraw();
-      CLogger::Get()->Write("KeyDebug", LogNotice, "F12: Reset uitgevoerd op Core %d", activeCore);
       continue;
     }
 
@@ -1457,40 +1449,6 @@ void CAtomRunner::ProcessEmulatorFrame(unsigned coreIdx)
 
   m_AtomEmulator[coreIdx].Update();
 
-  // VIDEO CSS TRACE: na de echte rendercall bevestigen dat deze CSS-stand het
-  // actieve HDMI-pad heeft bereikt. Log alleen de eerste en daarna elke achtste
-  // zichtbare overgang; de pixelcount wordt uitsluitend voor zo'n log berekend.
-  auto traceCssPresented = [&](const char *view, u8 gfxMode)
-  {
-    static u8 lastCss[4] = {};
-    static bool haveCss[4] = {};
-    static u32 transitionCount[4] = {};
-    const u8 css = m_AtomEmulator[coreIdx].GetCss();
-    if (!haveCss[coreIdx])
-    {
-      lastCss[coreIdx] = css;
-      haveCss[coreIdx] = true;
-      return;
-    }
-    if (css == lastCss[coreIdx])
-      return;
-
-    lastCss[coreIdx] = css;
-    const u32 count = transitionCount[coreIdx]++;
-    if (count != 0 && (count % 8) != 7)
-      return;
-
-    unsigned css2Pixels = 0;
-    const u8 *pixels = m_AtomEmulator[coreIdx].GetVRAMPointer();
-    for (unsigned i = 0; i < 256 * 192; ++i)
-      if (pixels[i] >= 5 && pixels[i] <= 8)
-        ++css2Pixels;
-    CLogger::Get()->Write("VIDEO_CSS", LogNotice,
-                          "present core=%u view=%s css=%u mode=%u bank2=%u",
-                          coreIdx, view, css, gfxMode, css2Pixels);
-  };
-
-  u8 gfxMode = m_AtomEmulator[coreIdx].GetGfxMode();
   bool bAnimPlaying = g_WelcomeAnim.IsPlaying(coreIdx);
 
   if (g_bFullscreenMode)
@@ -1506,7 +1464,6 @@ void CAtomRunner::ProcessEmulatorFrame(unsigned coreIdx)
         // renderer kan een CSS-wissel midden in een karakterrij niet tonen.
         RenderSingleCoreFullscreen(*m_pFrameBuffer, coreIdx, m_AtomEmulator[coreIdx].GetVRAMPointer());
         m_AtomEmulator[coreIdx].ResetVRAMChanged();
-        traceCssPresented("F9", gfxMode);
       }
     }
   }
@@ -1522,7 +1479,6 @@ void CAtomRunner::ProcessEmulatorFrame(unsigned coreIdx)
       RenderCoreQuadrantDirect(*m_pFrameBuffer, coreIdx, m_AtomEmulator[coreIdx].GetVRAMPointer());
 
       m_AtomEmulator[coreIdx].ResetVRAMChanged();
-      traceCssPresented("quadrant", gfxMode);
     }
   }
 
