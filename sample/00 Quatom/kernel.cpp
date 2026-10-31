@@ -40,6 +40,7 @@ CKernel *CKernel::s_pThis = nullptr;
 CKernel::CKernel(void)
     : m_FrameBuffer(1366, 768, 32),
       m_Serial(&m_Interrupt),
+      m_SpeakerAudio(&m_Interrupt),
       m_Timer(&m_Interrupt),
       m_Logger(m_Options.GetLogLevel(), &m_Timer),
       m_EMMC(&m_Interrupt, &m_Timer, &m_ActLED),
@@ -79,6 +80,14 @@ boolean CKernel::Initialize(void)
         bOK = m_Serial.Initialize(115200);
     if (bOK)
         bOK = m_Logger.Initialize(&m_Serial);
+
+    if (bOK)
+    {
+        if (!m_SpeakerAudio.Initialize())
+        {
+            m_Logger.Write(FromKernel, LogError, "Atom-speaker eventbuffers konden niet worden aangemaakt");
+        }
+    }
 
     // 2. Beeldscherm & EMMC Storage
     if (bOK)

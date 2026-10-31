@@ -8,6 +8,7 @@ F12 resets the currently selected core.
 By default, the Atom runs at the original Atom speed (1 MHz) and uses about 17% of a core.
 F11 enables “Turbo Mode”, speeding the Atom up to an impressive 5 MHz.
 Even then, VSync remains at 50 Hz, so keyboard handling stays civilized and does not generate multiple keystrokes per press.
+Only the selected keyboard core's speaker output (PPI port `$B002`, bit 2) is sent to HDMI as 48 kHz PCM; the other Atoms stay silent. F1–F4 switches the audio together with the keyboard. Audio is generated from timestamped speaker transitions, so pitch follows Atom CPU timing, including Turbo Mode. HDMI audio must be enabled on the display or receiver.
 
 Each core has an MMC‑based file system. Technically, core 0 handles the file system, display, and keyboard input.
 Since the cores share several 256‑byte memory pages, I adopted the BBC naming convention (Jim, Fred, Sheila) and dedicated the pages to people who were key contributors to the Acorn Atom or this emulator:
@@ -78,3 +79,4 @@ Change log:
 0.94 - bugfix, due to double check if I forgot some minor adjustments (And I did...) 
 0.95 - fixed IRQ error in 6522 via code; relocated MMC to page #b5xx; remaped shared pages between cores to #b1xx-#b4ff (255 bytes for each core)
 0.96 - framework for #define USE_HW_GPIO 0 added (Promote to QuanTom: Roland's drop-in board)
+0.97 - Speaker emulation over HDMI for the active core

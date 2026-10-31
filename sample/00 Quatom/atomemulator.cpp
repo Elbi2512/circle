@@ -1361,6 +1361,7 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
     {
       // 7. PIA 8255 ($B000 - $B3FF)
       m_Pia.Write(addr, val);
+      UpdateSpeakerState((m_Pia.Read(0xB002) & 0x04) != 0);
       m_nGfxMode = m_Pia.GetGfxMode();
       return;
     }
@@ -1392,6 +1393,7 @@ void CAtomEmulator::WriteMem(uint16_t addr, uint8_t val)
     uint8_t oldCss = m_nCss;
 
     m_Pia.Write(addr, val);
+    UpdateSpeakerState((m_Pia.Read(0xB002) & 0x04) != 0);
     m_nGfxMode = m_Pia.GetGfxMode();
     // VIDEO CSS: gebruik de PIA-uitgang zelf. Atomulator encodeert CSS als
     // 0 of 2, wat de MC6847 kleurindex-tabellen als hoge palettebank gebruiken.
@@ -1516,6 +1518,7 @@ void CAtomEmulator::Reset()
 
   m_Via.Reset();
   m_Pia.Reset();
+  UpdateSpeakerState((m_Pia.Read(0xB002) & 0x04) != 0);
   m_Mmc.Reset();
   m_nGfxMode = 0;
   m_nCss = 0;
@@ -1543,6 +1546,25 @@ void CAtomEmulator::Reset()
                         m_nCoreId, (unsigned)m_pc, (unsigned)ReadMem(m_pc));
 }
 
+void CAtomEmulator::UpdateSpeakerState(bool state)
+{
+  if (state == m_bSpeakerState)
+  {
+    return;
+  }
+
+  m_bSpeakerState = state;
+  if (m_pKernel != nullptr && m_pKernel->GetSpeakerAudio() != nullptr
+      && !m_pKernel->GetSpeakerAudio()->RecordTransition(m_nCoreId, m_audioTimeNs, state)
+      && !m_bSpeakerQueueFullLogged)
+  {
+    CLogger::Get()->Write("audio", LogError,
+                          "Core %u: Atom-speaker eventbuffer is vol; een overgang is verloren",
+                          m_nCoreId);
+    m_bSpeakerQueueFullLogged = true;
+  }
+}
+
 void CAtomEmulator::PollTime(int c)
 {
   m_cycles -= c;
@@ -1552,6 +1574,7 @@ void CAtomEmulator::PollTime(int c)
     m_Pia.PollTape();
   }
   m_totcyc += c;
+  m_audioTimeNs += static_cast<u64>(c) * (m_bTurbo ? 200 : 1000);
 
   // TIMING: de VIA bezit nu zelf decrement, underflow en herlaadcycli.
   m_Via.UpdateTimers(c);

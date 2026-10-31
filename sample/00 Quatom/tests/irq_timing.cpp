@@ -27,6 +27,8 @@ public:
     uint16_t m_pc=0x0200;
     struct PS { unsigned n:1, v:1, d:1, i:1, z:1, c:1; } m_p{};
     int m_cycles=0, m_tapecyc=1000000000, m_totcyc=0, m_interrupt=0;
+    u64 m_audioTimeNs=0;
+    bool m_bTurbo=false;
     int m_ins=0, m_lns=0, m_tapeon=0, m_nmi=0, m_oldnmi=0, m_nmilock=0;
     int m_skipint=0;
     uint8_t m_nExternalIrq=0, m_nCss=0, m_aRowCss[16]{};
@@ -117,6 +119,14 @@ static void Check(bool condition,const char* what) {
 }
 static uint16_t Counter(CVia6522& via,int low) {
     uint16_t value=via.Read(low); return value | (via.Read(low+1)<<8);
+}
+static void TestAudioTiming() {
+    CAtomEmulator e;
+    e.PollTime(4);
+    Check(e.m_audioTimeNs==4000,"normal CPU cycles map to 1 MHz audio time");
+    e.m_bTurbo=true;
+    e.PollTime(5);
+    Check(e.m_audioTimeNs==5000,"turbo CPU cycles map to 5 MHz audio time");
 }
 static void Load(CVia6522& via,int timer,uint16_t value) {
     via.Write(timer,value&255); via.Write(timer+1,value>>8);
@@ -309,6 +319,7 @@ static void TestKeyboardRom(const char* directory) {
 }
 int main(int argc,char** argv) {
     try {
+        TestAudioTiming();
         TestVia();
         TestImmediateViaIrq();
         TestCpuViaRasterCss();

@@ -19,6 +19,7 @@
 #include <circle/net/netsubsystem.h>
 #include <circle/types.h>
 #include <circle/fs/fat/fatfs.h>
+#include "atom_audio.h"
 // #include <circle/synchronization.h> // Voor vertraging
 
 #include "atom.h"
@@ -43,6 +44,7 @@ public:
 
     static CKernel *Get(void) { return s_pThis; }
     CFATFileSystem *GetFileSystem(void) { return &m_FileSystem; }
+    CAtomSpeakerAudio *GetSpeakerAudio(void) { return &m_SpeakerAudio; }
     unsigned GetCurrentCore(void) { return CMultiCoreSupport::ThisCore(); }
     CAtomEmulator *GetEmulator(unsigned nCore) { return m_AtomRunner.GetEmulator(nCore); }
     CTextConsole *GetConsole(void) { return m_AtomRunner.GetConsole(); }
@@ -58,6 +60,7 @@ private:
     CBcmFrameBuffer m_FrameBuffer;
     CSerialDevice m_Serial;
     CInterruptSystem m_Interrupt;
+    CAtomSpeakerAudio m_SpeakerAudio;
     CTimer m_Timer;
     CLogger m_Logger;
     CScheduler m_Scheduler; // <-- Toevoegen vóór apparaten/netwerk

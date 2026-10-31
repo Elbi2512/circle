@@ -86,6 +86,7 @@ public:
     void SetPAL(bool bPAL) { m_bPAL = bPAL; }
     // TIMING: Atomulator gebruikt 64 CPU-cycli per scanlijn.
     u64 GetFrameTimeUs() const { return (m_bPAL ? 312ULL : 262ULL) * 64ULL; }
+    u64 GetAudioTimeNs() const { return __atomic_load_n(&m_audioTimeNs, __ATOMIC_ACQUIRE); }
     uint8_t GetGfxMode() const { return m_nGfxMode; }
     bool HasVRAMChanged() const { return m_bVRAMChanged; }
     void ResetVRAMChanged() { m_bVRAMChanged = false; }
@@ -125,6 +126,7 @@ public:
 private:
     void InitKeymap();
     void InitMem();
+    void UpdateSpeakerState(bool state);
     void SetDosRomPtr();
     void SetRRPtrs();
     void ResetROM();
@@ -191,6 +193,9 @@ private:
     int m_oldnmi2{0};
     int m_tapeon{0};
     int m_totcyc{0};
+    u64 m_audioTimeNs{0};
+    bool m_bSpeakerState{false};
+    bool m_bSpeakerQueueFullLogged{false};
     int m_tapecyc{635};
     int m_cycles{0};
     int m_output{0};

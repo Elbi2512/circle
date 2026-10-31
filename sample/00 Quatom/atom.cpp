@@ -872,6 +872,27 @@ void CAtomRunner::Run(unsigned nCore)
   }
 
   CLogger::Get()->Write(FromAtom, LogNotice, "Core 0 Run-loop gestart (USB, I/O Master & Emulator 3)...");
+  CKernel *pKernel = CKernel::Get();
+  CAtomSpeakerAudio *pSpeakerAudio = pKernel != nullptr ? pKernel->GetSpeakerAudio() : nullptr;
+  if (pSpeakerAudio != nullptr && pSpeakerAudio->IsInitialized())
+  {
+    pSpeakerAudio->SetActiveCore(m_nActiveCore);
+    for (unsigned core = 0; core < 4; ++core)
+    {
+      pSpeakerAudio->SetTimeBase(core, m_AtomEmulator[core].GetAudioTimeNs());
+    }
+
+    if (!pSpeakerAudio->Start())
+    {
+      CLogger::Get()->Write(FromAtom, LogError,
+                            "HDMI-audio starten mislukt; Atom-emulatie gaat zonder geluid verder");
+    }
+    else
+    {
+      CLogger::Get()->Write(FromAtom, LogNotice, "Atom-speaker HDMI-audio gestart op 48 kHz");
+    }
+  }
+
   u64 nNextFrameTime = m_pTimer->GetClockTicks64();
   const u64 frameTimeUs = m_AtomEmulator[3].GetFrameTimeUs();
   static u64 nLastLEDTime = 0;
@@ -1047,6 +1068,12 @@ void CAtomRunner::KeyStatusHandlerRaw(unsigned char ucModifiers, const unsigned 
     memset(s_lastHID, 0, sizeof(s_lastHID));
     memset(s_lastAtomKey, 0, sizeof(s_lastAtomKey));
     s_pThis->m_nActiveCore = newCore;
+    CKernel *pKernel = CKernel::Get();
+    CAtomSpeakerAudio *pSpeakerAudio = pKernel != nullptr ? pKernel->GetSpeakerAudio() : nullptr;
+    if (pSpeakerAudio != nullptr)
+    {
+      pSpeakerAudio->SetActiveCore(newCore);
+    }
     activeCore = newCore;
 
     // Invalideer beide kwadranten volledig zodat actieve/inactieve

@@ -22,7 +22,8 @@ de werkelijke scanlinebuffer.
 
 Daarnaast worden T1/T2, IFR/IER, timerlatches, free-run, PB7 en resetgrenzen
 gecontroleerd voor latchwaarden 0, 1, 2, 255, 256 en 65535. De suite meldt
-217 VIA/IRQ-controles. De CPU-geprogrammeerde test meet 49 cycli over acht
+231 VIA/IRQ- en audiotimingcontroles. De audioklok controleert 1 MHz normaal
+en 5 MHz in turbo. De CPU-geprogrammeerde test meet 49 cycli over acht
 scanlijnbudgetten en controleert dat de palettepixel op lijn 6 wisselt. Een
 ROM-test voert de echte resetcode en RDCH-toetsroutine
 uit voor ASDF, A-Z, 0-9 en key-up.

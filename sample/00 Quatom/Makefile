@@ -20,7 +20,7 @@ CPPFLAGS += -I $(CIRCLEHOME)/include -I $(CIRCLEHOME) -I $(CIRCLEHOME)/addon -I 
 # header paths recorded in stale .d dependency files.
 CHECK_DEPS = 0
 
-OBJS = main.o kernel.o atom.o atomemulator.o via6522.o pia8255.o AtomMC.o AtomVideo.o textconsole.o debugger.o
+OBJS = main.o kernel.o atom.o atomemulator.o atom_audio.o via6522.o pia8255.o AtomMC.o AtomVideo.o textconsole.o debugger.o
 
 ADDON_DIR = $(CIRCLEHOME)/addon/SDCard
 
@@ -43,4 +43,4 @@ include $(CIRCLEHOME)/Rules.mk
 # FIX build: CHECK_DEPS=0 schakelt automatische headertracking uit.
 # Een gewijzigde CVia6522 verandert ook de layout/array-stride van CAtomEmulator.
 # Bouw daarom alle projectobjecten opnieuw bij wijzigingen aan deze gedeelde headers.
-$(OBJS): atomemulator.h via6522.h pia8255.h atom.h kernel.h
+$(OBJS): atomemulator.h atom_audio.h via6522.h pia8255.h atom.h kernel.h
