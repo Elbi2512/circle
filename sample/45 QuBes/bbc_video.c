@@ -92,7 +92,7 @@ static void _vsync_cb(void *ctx, bool state)
         // bbc_video_debug_snap(&video->crtc, video->ula.control);
         // logger_log("VSYNC", (unsigned)video->frames_rendered, 1);
         // logger_flush_now(); /* stuur een batch per frame */
-        asm volatile("dmb sy" ::: "memory");
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
         s_display_buffer = s_render_buffer;
         s_render_buffer ^= 1;
 
@@ -417,7 +417,7 @@ void bbc_video_begin_render(const bbc_video_t *video)
 {
     (void)video;
     s_frame_read_buffer = s_display_buffer;
-    asm volatile("dmb sy" ::: "memory");
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
 }
 
 /* --------------------------------------------------------------------------

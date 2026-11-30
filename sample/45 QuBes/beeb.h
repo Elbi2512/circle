@@ -114,6 +114,7 @@ extern "C"
 #endif
 #include "bbc_machine.h"
 #include "bbc_cpu.h"
+#include "bbc_second_processor.h"
 #include "bbc_memory.h"
 #include "roms.h"
 #ifdef __cplusplus
@@ -205,6 +206,8 @@ private:
     volatile boolean m_bShutdown;
 
     bbc_machine_t m_Machine;
+    bbc_tube_t m_Tube;
+    bbc_second_processor_t m_SecondProcessor;
     bbc_circle_disk_ctx_t m_Disk[2];
     uint8_t m_RowBuf[BBC_BUF_W];
 

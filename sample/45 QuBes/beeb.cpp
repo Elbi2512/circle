@@ -664,6 +664,7 @@ CBeebRunner::~CBeebRunner(void)
             f_close(&m_Disk[i].file);
         }
     }
+    bbc_second_processor_destroy(&m_SecondProcessor);
     s_pThis = nullptr;
 }
 
@@ -679,6 +680,20 @@ boolean CBeebRunner::Initialize(void)
     bbc_machine_init(&m_Machine, os12_rom, os_size, basic2_rom, basic_size);
     bbc_machine_load_sideways_rom(&m_Machine, dfs1770_rom, dfs_size, 14);
 
+    extern const uint8_t tube_rom[] asm("_binary_tube6502_rom_start");
+    extern const uint8_t tube_rom_end[] asm("_binary_tube6502_rom_end");
+    bbc_tube_init(&m_Tube);
+    if (!bbc_second_processor_init(&m_SecondProcessor, &m_Tube, tube_rom,
+                                   (unsigned)(tube_rom_end - tube_rom)))
+    {
+        CLogger::Get()->Write(FromBeeb, LogError, "6502 Second Processor init failed");
+        return FALSE;
+    }
+    m_Machine.tube = &m_Tube;
+    // Model B Tube select is mirrored across FEE0-FEFF.
+    bbc_memory_set_range_callbacks(m_Machine.mem, 0xFEE0, 32,
+        bbc_tube_host_read, bbc_tube_host_write, &m_Tube);
+
     //  MountSDDiskImage();
     MountDisk("SD:/ELITE-1.SSD", 0); // later nog met menu'tje..
     bbc_machine_reset(&m_Machine);
@@ -686,7 +701,7 @@ boolean CBeebRunner::Initialize(void)
     boolean bOK = CMultiCoreSupport::Initialize();
     if (bOK)
     {
-        m_bCoreInitDone = TRUE;
+        __atomic_store_n(&m_bCoreInitDone, TRUE, __ATOMIC_RELEASE);
     }
     logger_init(10, 40); // steady 10 msgs/s, burst 40
     logger_enable(true);
@@ -789,10 +804,31 @@ void bbc_video_debug_snapshot(bbc_video_t *video)
 void CBeebRunner::Run(unsigned nCore)
 {
 
+    // Core 2 owns the parasite CPU and RAM. Only Tube state is shared.
+    if (nCore == 2)
+    {
+        while (!__atomic_load_n(&m_bCoreInitDone, __ATOMIC_ACQUIRE))
+            asm volatile("yield");
+        CLogger::Get()->Write(FromBeeb, LogNotice, "Core 2: 6502 Second Processor (3 MHz)");
+        u64 next = m_pTimer->GetClockTicks64();
+        int carry = 0;
+        while (!m_bShutdown)
+        {
+            u64 now = m_pTimer->GetClockTicks64();
+            if (now > next + MAX_CATCHUP_US) next = now;
+            // 1ms slices limit burst latency; preserve instruction overshoot.
+            int budget = 3000 - carry;
+            while (budget > 0) budget -= bbc_second_processor_step(&m_SecondProcessor);
+            carry = -budget;
+            next += 1000;
+            while (m_pTimer->GetClockTicks64() < next) asm volatile("yield");
+        }
+        return;
+    }
     // Core 1: Dedicated BBC 6502 Emulator Loop (2 MHz clock pacing)
     if (nCore == 1)
     {
-        while (!m_bCoreInitDone)
+        while (!__atomic_load_n(&m_bCoreInitDone, __ATOMIC_ACQUIRE))
         {
             asm volatile("dmb sy" ::: "memory");
         }

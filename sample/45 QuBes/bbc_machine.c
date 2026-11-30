@@ -65,7 +65,8 @@ static void io_romsel_write(uint16_t addr, uint8_t val, void *ctx);
 
 static void update_irq(bbc_machine_t *m)
 {
-    if (m->irq.sysvia || m->irq.uservia || m->irq.acia)
+    if (m->irq.sysvia || m->irq.uservia || m->irq.acia ||
+        (m->tube && bbc_tube_host_irq(m->tube)))
     {
         bbc_cpu_irq(m->cpu);
     }
@@ -171,6 +172,7 @@ void bbc_machine_load_sideways_rom(bbc_machine_t *m,
 
 void bbc_machine_reset(bbc_machine_t *m)
 {
+    if (m->tube) bbc_tube_reset(m->tube);
     bbc_sysvia_reset(&m->sysvia);
     bbc_uservia_reset(&m->uservia);
     wd1770_reset(&m->fdc);
@@ -198,6 +200,7 @@ void bbc_machine_reset(bbc_machine_t *m)
 
 void bbc_machine_break(bbc_machine_t *m, bool shift_held)
 {
+    if (m->tube) bbc_tube_reset(m->tube);
     uint8_t *ram = bbc_memory_get_ram(m->mem);
     if (ram)
     {
@@ -230,6 +233,7 @@ void bbc_machine_break(bbc_machine_t *m, bool shift_held)
 
 int bbc_machine_step(bbc_machine_t *m)
 {
+    if (m->tube) update_irq(m);
     int cycles = bbc_cpu_step(m->cpu);
     if (cycles <= 0)
         cycles = 1;

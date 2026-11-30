@@ -45,6 +45,7 @@
 
 #include "bbc_memory.h"
 #include "bbc_cpu.h"
+#include "bbc_tube.h"
 #include "bbc_sysvia.h"
 #include "bbc_uservia.h"
 #include "wd1770.h"
@@ -100,6 +101,7 @@ typedef struct {
 
     /* IRQ line state */
     bbc_irq_state_t  irq;
+    bbc_tube_t *tube; /* optional; owned by runner, shared with core 2 */
 
     /* Cycle accumulators for peripheral ticking */
     int32_t          cycle_acc;

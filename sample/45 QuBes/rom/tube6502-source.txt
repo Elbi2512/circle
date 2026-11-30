@@ -1,0 +1,4 @@
+Acorn external 6502 Tube boot ROM 1.10 (2048 bytes).
+Source: https://github.com/hoglet67/PiTubeDirect/blob/master/src/tuberom_6502.c
+Array tuberom_6502_extern_1_10. Byte F818 restored E0 -> F0, undoing
+PiTubeDirect bank-switch patch. Original Acorn copyright applies.

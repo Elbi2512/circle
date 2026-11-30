@@ -8,7 +8,8 @@ OBJS += bbc_machine.o bbc_memory.o bbc_cpu.o bbc_video.o bbc_video_ula.o \
         mc6845.o wd1770.o bbc_sysvia.o bbc_uservia.o bbc_tape.o \
         sn76489.o saa5050.o vrEmu6502.o m6522.o logger.o
 
-OBJS += os12_rom.o basic2_rom.o dfs1770_rom.o
+OBJS += os12_rom.o basic2_rom.o dfs1770_rom.o tube6502_rom.o
+OBJS += bbc_tube.o bbc_second_processor.o
 
 ADDON_DIR = $(CIRCLEHOME)/addon/SDCard
 
@@ -38,3 +39,5 @@ dfs1770_rom.o: rom/dfs1770.rom
 	cd rom && $(OBJCOPY) -I binary -B aarch64 -O elf64-littleaarch64 dfs1770.rom ../$@
 
 -include $(DEPS)
+tube6502_rom.o: rom/tube6502.rom
+	cd rom && $(OBJCOPY) -I binary -B aarch64 -O elf64-littleaarch64 tube6502.rom ../$@
